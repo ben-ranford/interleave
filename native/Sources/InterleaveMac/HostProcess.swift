@@ -6,8 +6,6 @@ final class HostProcess {
     private let process = Process()
     private let output = Pipe()
     private let errors = Pipe()
-    private var outputReader: DispatchSourceRead?
-    private var errorReader: DispatchSourceRead?
     private var startupOutput = Data()
     private var startupError = Data()
     private var interruptRequested = false
@@ -25,12 +23,18 @@ final class HostProcess {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = errors
-        outputReader = watch(output.fileHandleForReading) { [weak self] chunk in
-            self?.readLaunchOutput(chunk)
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async { self?.readLaunchOutput(chunk) }
         }
-        errorReader = watch(errors.fileHandleForReading) { [weak self] chunk in
-            guard let self else { return }
-            self.startupError.append(chunk.prefix(2048 - self.startupError.count))
+        errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async {
+                guard let self, self.startupError.count < 2048 else { return }
+                self.startupError.append(chunk.prefix(2048 - self.startupError.count))
+            }
         }
         process.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async { self?.didExit() }
@@ -124,30 +128,10 @@ final class HostProcess {
         onExit = nil
     }
 
-    private func watch(_ handle: FileHandle, receive: @escaping @MainActor (Data) -> Void) -> DispatchSourceRead {
-        let descriptor = handle.fileDescriptor
-        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
-        source.setEventHandler { [weak source] in
-            guard let source else { return }
-            var buffer = [UInt8](repeating: 0, count: 4096)
-            let count = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
-            if count > 0 {
-                MainActor.assumeIsolated { receive(Data(buffer.prefix(count))) }
-            } else if count == 0 || (errno != EINTR && errno != EAGAIN) {
-                source.cancel()
-            }
-        }
-        source.setCancelHandler {
-            try? handle.close()
-        }
-        source.activate()
-        return source
-    }
-
     private func closePipes() {
-        outputReader?.cancel()
-        errorReader?.cancel()
-        outputReader = nil
-        errorReader = nil
+        output.fileHandleForReading.readabilityHandler = nil
+        errors.fileHandleForReading.readabilityHandler = nil
+        try? output.fileHandleForReading.close()
+        try? errors.fileHandleForReading.close()
     }
 }
