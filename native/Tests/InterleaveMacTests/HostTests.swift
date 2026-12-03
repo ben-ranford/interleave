@@ -25,6 +25,25 @@ struct HostTests {
     }
 
     @MainActor
+    @Test func testHostReadsAStartupLineWrittenInTwoParts() async throws {
+        let host = HostProcess()
+        var launch: Result<HostEndpoint, Error>?
+        host.onLaunch = { launch = $0 }
+        defer { host.terminateOnQuit() }
+        let line = "http://127.0.0.1:49152/#"
+        let token = String(repeating: "a", count: 43)
+        try host.start(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", #"printf '%s' "$1"; /bin/sleep 0.1; printf '%s\n' "$2"; exec /bin/sleep 15"#,
+                        "interleave-startup", line, token],
+            environment: [:]
+        )
+        try await eventually { launch != nil }
+        let endpoint = try #require(launch).get()
+        #expect(endpoint.origin.absoluteString == "http://127.0.0.1:49152")
+    }
+
+    @MainActor
     @Test func testRealHostReceivesQuestionAndDenialAndKeepsReceipts() async throws {
         let harness = try Harness()
         defer { harness.remove() }
