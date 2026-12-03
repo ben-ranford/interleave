@@ -1,6 +1,22 @@
 # Interleave
 
-Interleave gives one operator an inbox for agent questions and approvals, a board for run status, and a workbench for conversations, files, and follow-ups. Start with a local demo on macOS or Linux using Python 3.11 or later and a current browser.
+Interleave gives one operator an inbox for agent questions and approvals, a board for run status, and a workbench for conversations, files, and follow-ups. Try the native app on macOS 14 or later, or use the browser workbench on macOS or Linux.
+
+## Build the Mac app
+
+Install the Interleave host and the Apple developer tools, then build the app from this checkout.
+
+```sh
+brew install ben-ranford/tap/interleave
+./scripts/build-mac-app.sh
+open dist/Interleave.app
+```
+
+Choose **Juniper demo** for an offline workspace or **Open Project…** for a local folder. The menu bar shows the number of requests waiting for input and opens the Inbox. **Settings** shows the engine account, model and availability given by the host. To observe a local Herdr terminal, enter its socket path and terminal ID in Settings before opening the project.
+
+If an installed Xcode differs from your default developer tools, set `DEVELOPER_DIR` for the build command. To select a specific installed macOS SDK, set `INTERLEAVE_MAC_SDK` to its full path.
+
+The app finds the Homebrew host in its standard location. To use an executable from another installation or a virtual environment, choose **Settings → Local host → Choose Executable…**. A host started from Finder inherits the Mac app’s environment. For shell-configured engines, quit the app and launch `dist/Interleave.app/Contents/MacOS/InterleaveMac` from the shell where you configured the engine. Provider secrets stay with the host.
 
 ## Try the offline demo
 

@@ -1,0 +1,375 @@
+import AppKit
+import Foundation
+
+@MainActor
+final class HostModel: ObservableObject {
+    @Published private(set) var snapshot: JSONObject = [:]
+    @Published private(set) var phase = "idle"
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var busy = false
+    @Published private(set) var pending = false
+    @Published private(set) var retryAllowed = false
+    @Published var hostExecutable: URL? {
+        didSet { preferences.set(hostExecutable?.path, forKey: "HostExecutable") }
+    }
+    @Published var herdrSocketPath = ""
+    @Published var herdrTerminalID = ""
+
+    var resolvedHostExecutable: URL? {
+        if let hostExecutable {
+            return isExecutable(hostExecutable) ? hostExecutable : nil
+        }
+        if let configured = environment["INTERLEAVE_HOST_EXECUTABLE"] {
+            let url = URL(fileURLWithPath: configured)
+            return configured.hasPrefix("/") && isExecutable(url) ? url : nil
+        }
+        return ["/opt/homebrew/bin/interleave", "/usr/local/bin/interleave", NSHomeDirectory() + "/.local/bin/interleave"]
+            .map { URL(fileURLWithPath: $0) }
+            .first(where: isExecutable)
+    }
+
+    private enum Workspace {
+        case demo
+        case project(URL)
+    }
+
+    private static let reads: Set<String> = ["artifact_read", "handoff_preview", "export", "operation_status"]
+    private let preferences: UserDefaults
+    private let environment: [String: String]
+    private let pendingDirectory: URL
+    private var workspace: Workspace?
+    private var generation = 0
+    private var revision = 0
+    private var process: HostProcess?
+    private var client: HostClient?
+    private var startupDeadline: Task<Void, Never>?
+    private var polls: Task<Void, Never>?
+    private var refreshing = false
+    private var pendingBody: Data?
+    private var recoveryUnavailable = false
+    private var terminationObserver: NSObjectProtocol?
+
+    init(
+        preferences: UserDefaults = .standard,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
+        self.preferences = preferences
+        self.environment = environment
+        hostExecutable = preferences.string(forKey: "HostExecutable").map { URL(fileURLWithPath: $0) }
+        let stateDirectory = environment["XDG_STATE_HOME"].flatMap { override in
+            override.hasPrefix("/") ? URL(fileURLWithPath: override, isDirectory: true) : nil
+        } ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        pendingDirectory = stateDirectory.appendingPathComponent("InterleaveMac/Pending", isDirectory: true)
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.shutdownForTermination() }
+        }
+    }
+
+    deinit {
+        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
+    }
+
+    func startDemo() {
+        workspace = .demo
+        reconnect()
+    }
+
+    func openProject(_ url: URL) {
+        guard url.isFileURL else { return }
+        workspace = .project(url)
+        reconnect()
+    }
+
+    func disconnect() {
+        workspace = nil
+        resetConnection()
+        phase = "idle"
+        process?.stop()
+    }
+
+    func shutdownForTermination() {
+        workspace = nil
+        resetConnection()
+        phase = "idle"
+        process?.terminateOnQuit()
+    }
+
+    func reconnect() {
+        guard workspace != nil else { return }
+        resetConnection()
+        phase = "connecting"
+        if let process {
+            // A late termination owns no newer connection. It releases the old
+            // database lock before opening whichever workspace the operator chose last.
+            process.stop()
+        } else {
+            launch()
+        }
+    }
+
+    func refresh() async {
+        guard let client, !refreshing, !busy else { return }
+        let current = generation
+        let requestRevision = revision
+        refreshing = true
+        defer { if current == generation { refreshing = false } }
+        do {
+            let value = try await client.state()
+            guard current == generation, requestRevision == revision else { return }
+            try ingest(value)
+        } catch {
+            guard current == generation, requestRevision == revision else { return }
+            phase = "offline"
+            if snapshot.isEmpty {
+                errorMessage = "The local host could not open this workspace. Reconnect to try again."
+            }
+        }
+    }
+
+    func command(_ action: String, _ fields: JSONObject = [:]) async throws -> JSONObject {
+        let changesState = !Self.reads.contains(action)
+        guard let client, phase == "online", !busy else {
+            throw HostError.unavailable("Wait for the local host to become ready.")
+        }
+        if changesState && (pending || recoveryUnavailable) { throw HostError.uncertain }
+        var body = fields
+        body["action"] = action
+        if changesState { body["op_id"] = UUID().uuidString.lowercased() }
+        let payload = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        if changesState { try storePending(payload) }
+        return try await send(payload, using: client, changesState: changesState)
+    }
+
+    func checkPending() async {
+        guard let pendingBody, let stored = try? JSONSerialization.jsonObject(with: pendingBody) as? JSONObject,
+              !busy, phase == "online" else { return }
+        let current = generation
+        do {
+            retryAllowed = false
+            let receipt = try await command("operation_status", ["id": stored.text("op_id")])
+            guard current == generation else { return }
+            switch receipt.text("status") {
+            case "committed":
+                guard receipt["result"] is JSONObject else { throw HostError.invalidResponse }
+                try storePending(nil)
+                errorMessage = nil
+            case "unknown":
+                retryAllowed = true
+                errorMessage = nil
+            default:
+                throw HostError.invalidResponse
+            }
+        } catch {
+            guard current == generation else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func retryPending() async {
+        guard let pendingBody, let client, retryAllowed, !busy, phase == "online" else { return }
+        retryAllowed = false
+        let current = generation
+        do {
+            _ = try await send(pendingBody, using: client, changesState: true)
+        } catch {
+            guard current == generation else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func launch() {
+        guard let workspace else { return }
+        guard let executable = resolvedHostExecutable else {
+            failLaunch("Install the Interleave host or select its executable in Settings.")
+            return
+        }
+        var arguments = ["--no-browser"]
+        switch workspace {
+        case .demo:
+            arguments.append("--demo")
+        case .project(let directory):
+            arguments += ["--project", directory.path]
+            if !herdrSocketPath.isEmpty || !herdrTerminalID.isEmpty {
+                guard herdrSocketPath.hasPrefix("/"), !herdrTerminalID.isEmpty else {
+                    failLaunch("Enter both an absolute Herdr socket path and a terminal ID in Settings.")
+                    return
+                }
+                arguments += ["--herdr-socket", herdrSocketPath, "--herdr-terminal", herdrTerminalID]
+            }
+        }
+        var childEnvironment = environment
+        let standardPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        childEnvironment["PATH"] = [environment["PATH"], standardPath].compactMap { $0 }.joined(separator: ":")
+        let owned = HostProcess()
+        process = owned
+        let current = generation
+        owned.onLaunch = { [weak self, weak owned] result in
+            guard let self, let owned, current == generation else { return }
+            startupDeadline?.cancel()
+            switch result {
+            case .success(let endpoint):
+                let connected = HostClient(endpoint: endpoint)
+                client = connected
+                polls = Task { [weak self] in
+                    while !Task.isCancelled {
+                        guard let self, current == generation else { return }
+                        await self.refresh()
+                        try? await Task.sleep(for: self.phase == "online" ? .milliseconds(700) : .seconds(2))
+                    }
+                }
+            case .failure(let error):
+                failLaunch(error.localizedDescription)
+                owned.stop()
+            }
+        }
+        owned.onExit = { [weak self, weak owned] wasStarting in
+            guard let self, let owned, process === owned else { return }
+            process = nil
+            if generation != current {
+                if self.workspace != nil { launch() }
+            } else if !wasStarting {
+                // Invalidate in-flight responses as soon as the child exits.
+                generation += 1
+                client?.close()
+                client = nil
+                polls?.cancel()
+                busy = false
+                if phase == "online" || phase == "connecting" || errorMessage == nil {
+                    failLaunch("The local host stopped. Reconnect to reopen the workspace.")
+                }
+            }
+        }
+        do {
+            try owned.start(executable: executable, arguments: arguments, environment: childEnvironment)
+            startupDeadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(12))
+                guard !Task.isCancelled, let self, current == generation else { return }
+                failLaunch("The local host took too long to start. Reconnect to try again.")
+                owned.stop()
+            }
+        } catch {
+            process = nil
+            failLaunch(error.localizedDescription)
+        }
+    }
+
+    private func resetConnection() {
+        generation += 1
+        revision = 0
+        client?.close()
+        client = nil
+        polls?.cancel()
+        polls = nil
+        startupDeadline?.cancel()
+        startupDeadline = nil
+        snapshot = [:]
+        errorMessage = nil
+        busy = false
+        refreshing = false
+        pendingBody = nil
+        pending = false
+        retryAllowed = false
+        recoveryUnavailable = false
+    }
+
+    private func failLaunch(_ message: String) {
+        phase = "offline"
+        errorMessage = message
+    }
+
+    private func send(
+        _ body: Data, using client: HostClient, changesState: Bool
+    ) async throws -> JSONObject {
+        let current = generation
+        revision += 1
+        busy = true
+        defer { if current == generation { busy = false } }
+        do {
+            let reply = try await client.command(body)
+            guard current == generation else { throw CancellationError() }
+            try ingest(reply.state)
+            if changesState { try storePending(nil) }
+            errorMessage = nil
+            return reply.result
+        } catch {
+            guard current == generation else { throw CancellationError() }
+            if changesState, let response = error as? HostError, response.isDefinitiveRejection {
+                try storePending(nil)
+            }
+            if changesState && pending { throw HostError.uncertain }
+            throw error
+        }
+    }
+
+    private func ingest(_ value: JSONObject) throws {
+        let project = value.obj("project").text("id")
+        let currentProject = snapshot.obj("project").text("id")
+        guard value["cursor"] is Int, projectFile(project) != nil, currentProject.isEmpty || project == currentProject else {
+            throw HostError.invalidResponse
+        }
+        guard value.number("cursor") >= snapshot.number("cursor") else { return }
+        snapshot = value
+        phase = "online"
+        if currentProject.isEmpty {
+            errorMessage = nil
+            loadPending(for: project)
+        }
+    }
+
+    private func projectFile(_ project: String) -> URL? {
+        guard project.utf8.count == 32,
+              project.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return pendingDirectory.appendingPathComponent(project).appendingPathExtension("json")
+    }
+
+    private func loadPending(for project: String) {
+        guard let file = projectFile(project) else { return }
+        do {
+            let data = try Data(contentsOf: file)
+            guard let body = try JSONSerialization.jsonObject(with: data) as? JSONObject,
+                  UUID(uuidString: body.text("op_id")) != nil,
+                  !body.text("action").isEmpty, !Self.reads.contains(body.text("action")) else {
+                throw HostError.invalidResponse
+            }
+            pendingBody = data
+            pending = true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return
+        } catch {
+            recoveryUnavailable = true
+            errorMessage = "Interleave could not read saved delivery information for this workspace."
+        }
+    }
+
+    private func storePending(_ data: Data?) throws {
+        guard let file = projectFile(snapshot.obj("project").text("id")) else { throw HostError.invalidResponse }
+        do {
+            if let data {
+                try FileManager.default.createDirectory(
+                    at: pendingDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+                )
+                try data.write(to: file, options: .atomic)
+                pendingBody = data
+                pending = true
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            } else {
+                try FileManager.default.removeItem(at: file)
+                pendingBody = nil
+                pending = false
+            }
+            retryAllowed = false
+        } catch {
+            throw HostError.unavailable("Interleave could not save delivery information for this workspace.")
+        }
+    }
+
+    private func isExecutable(_ url: URL) -> Bool {
+        guard url.isFileURL, url.path.hasPrefix("/") else { return false }
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory)
+            && !directory.boolValue && FileManager.default.isExecutableFile(atPath: url.path)
+    }
+}

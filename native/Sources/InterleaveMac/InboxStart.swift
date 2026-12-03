@@ -1,0 +1,156 @@
+import SwiftUI
+
+struct StartRunSheet: View {
+    @EnvironmentObject private var host: HostModel
+    @Environment(\.dismiss) private var dismiss
+    let onStart: (String, String?) -> Void
+    @State private var engineID = ""
+    @State private var prompt = ""
+    @State private var review: RunReview?
+    @State private var errorMessage = ""
+    @State private var submitting = false
+    @FocusState private var promptFocused: Bool
+
+    private struct RunReview {
+        let engineID: String
+        let engineName: String
+        let account: String
+        let model: String
+        let projectID: String
+        let projectName: String
+        let prompt: String
+
+        var destination: String {
+            [account, model].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+    }
+
+    private var routes: [JSONObject] { host.snapshot.rows("engines") }
+    private var selected: JSONObject? { routes.first { $0.rowID == engineID } }
+    private var project: JSONObject { host.snapshot.obj("project") }
+    private var text: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSend: Bool {
+        host.phase == "online" && !host.busy && !host.pending && !submitting && project.flag("available")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let review {
+                reviewForm(review)
+            } else {
+                inputForm
+            }
+            if !errorMessage.isEmpty {
+                Label(errorMessage, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(24)
+        .frame(width: 500)
+        .onAppear {
+            engineID = routes.first(where: { $0.flag("available") })?.rowID ?? ""
+            promptFocused = true
+        }
+    }
+
+    private var inputForm: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ScreenHeading("New run", subtitle: "Choose an engine and enter a task.")
+            Picker("Engine", selection: $engineID) {
+                if engineID.isEmpty { Text("Choose an engine").tag("") }
+                ForEach(routes, id: \.rowID) { route in
+                    Text(route.text("name") + (route.flag("available") ? "" : " · Setup required"))
+                        .tag(route.rowID)
+                }
+            }
+            if let selected {
+                Text(selected.text("detail"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            TextField("Task", text: $prompt, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(4...8)
+                .focused($promptFocused)
+                .accessibilityIdentifier("new-run-task")
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Review Destination") {
+                    guard let selected else { return }
+                    errorMessage = ""
+                    review = RunReview(engineID: selected.rowID, engineName: selected.text("name"),
+                                       account: selected.text("account"), model: selected.text("model"),
+                                       projectID: project.rowID, projectName: project.text("name"), prompt: text)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(selected?.flag("available") != true || text.isEmpty || !canSend)
+            }
+        }
+    }
+
+    private func reviewForm(_ review: RunReview) -> some View {
+        let unchanged = routes.contains {
+            $0.rowID == review.engineID && $0.flag("available")
+                && $0.text("account") == review.account && $0.text("model") == review.model
+        } && project.rowID == review.projectID
+        return VStack(alignment: .leading, spacing: 14) {
+            ScreenHeading("Review destination", subtitle: "Check where the task will be sent.")
+            LabeledContent("Project", value: review.projectName)
+            LabeledContent("Host", value: "This Mac")
+            LabeledContent("Engine", value: review.engineName)
+            if !review.destination.isEmpty {
+                LabeledContent("Account and model", value: review.destination)
+            }
+            SectionLabel("Task")
+            ScrollView {
+                Text(review.prompt)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(maxHeight: 130)
+            if !unchanged {
+                Label("The destination changed. Review it again before sending.", systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Back") {
+                    self.review = nil
+                    errorMessage = ""
+                    promptFocused = true
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Start Run") { submit(review) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSend || !unchanged)
+            }
+        }
+    }
+
+    private func submit(_ review: RunReview) {
+        guard canSend, project.rowID == review.projectID else { return }
+        submitting = true
+        errorMessage = ""
+        Task {
+            defer { submitting = false }
+            do {
+                let result = try await host.command("start", [
+                    "engine": review.engineID, "expected_account": review.account,
+                    "expected_model": review.model, "text": review.prompt,
+                ])
+                dismiss()
+                onStart(result.text("conversation_id"), result.text("run_id"))
+            } catch {
+                if host.pending {
+                    dismiss()
+                } else {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+}
