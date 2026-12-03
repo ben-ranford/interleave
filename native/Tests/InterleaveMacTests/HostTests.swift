@@ -369,7 +369,7 @@ struct Harness {
     }
 
     private static let faultHost = #"""
-        import http.server, json, os, pathlib, socket, sys, time
+        import http.server, json, os, pathlib, socket, socketserver, sys, time
 
         directory = pathlib.Path(os.environ["XDG_STATE_HOME"])
         mode = os.environ["INTERLEAVE_TEST_MODE"]
@@ -426,7 +426,12 @@ struct Harness {
                     self.connection.shutdown(socket.SHUT_RDWR)
                     self.connection.close()
 
-        with http.server.HTTPServer(("127.0.0.1", 0), Host) as server:
+        class FaultServer(http.server.HTTPServer):
+            def server_bind(self):
+                socketserver.TCPServer.server_bind(self)
+                self.server_name, self.server_port = self.server_address
+
+        with FaultServer(("127.0.0.1", 0), Host) as server:
             port = server.server_port
             print(f"http://127.0.0.1:{port}/#" + "a" * 43, flush=True)
             server.serve_forever()

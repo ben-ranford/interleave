@@ -70,6 +70,12 @@ class HostTest(unittest.TestCase):
                               for row in state["runs"]),
         )
 
+    def test_loopback_server_binds_without_resolving_a_hostname(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("unexpected reverse DNS")):
+            with LocalServer(0, self.workbench) as server:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertEqual(server.origin, f"http://127.0.0.1:{server.server_port}")
+
     def test_correlates_two_decisions_and_replay_without_affecting_project(self):
         before = self.fixture.read_bytes()
         first = self.begin()

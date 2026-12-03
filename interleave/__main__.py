@@ -9,6 +9,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import secrets
+from socketserver import TCPServer
 import sys
 import webbrowser
 
@@ -40,6 +41,11 @@ class LocalServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Request)
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = f"http://{self.authority}"
+
+    def server_bind(self):
+        # The listener uses a literal IPv4 address. Do not wait for reverse DNS.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
     def get_request(self):
         connection, address = super().get_request()
