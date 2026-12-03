@@ -10,6 +10,7 @@ import subprocess
 import threading
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from time import monotonic
 
 MAX_FILE = 2 * 1024 * 1024
 MAX_TEXT = 512 * 1024
@@ -263,14 +264,20 @@ def _indexed_text(root, path):
         "GIT_WORK_TREE": str(root),
     }
 
+    # The system Git launcher can take most of the budget on its first call.
+    deadline = monotonic() + 6
+
     def git(*args):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired("git", 0)
         return subprocess.run(
             ["git", "-c", "core.fsmonitor=false", "-C", root, *args],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=True,
-            timeout=2,
+            timeout=remaining,
         ).stdout
 
     try:

@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from interleave.artifacts import (
     MAX_TEXT,
@@ -112,6 +113,26 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn("-# Initial text", result["diff"])
         self.assertIn("+# Changed in the working copy", result["diff"])
 
+
+    def test_index_commands_share_one_deadline(self):
+        (self.root / ".git").mkdir()
+        index = b"100644 " + b"a" * 40 + b" 0\tnotes.md\0"
+        self.source.write_text("# Changed in the working copy\n")
+        responses = [
+            subprocess.CompletedProcess("git", 0, index),
+            subprocess.CompletedProcess("git", 0, b"15"),
+            subprocess.CompletedProcess("git", 0, b"# Initial text\n"),
+        ]
+        with patch("interleave.artifacts.monotonic", side_effect=[0, 0, 3, 4]), patch(
+            "interleave.artifacts.subprocess.run", side_effect=responses
+        ) as git:
+            self.assertIn("-# Initial text", read_artifact(self.root, "notes.md")["diff"])
+            self.assertEqual([call.kwargs["timeout"] for call in git.call_args_list], [6, 3, 2])
+        with patch("interleave.artifacts.monotonic", side_effect=[0, 0, 6]), patch(
+            "interleave.artifacts.subprocess.run", side_effect=responses[:1]
+        ) as git:
+            self.assertNotIn("diff", read_artifact(self.root, "notes.md"))
+            self.assertEqual(git.call_count, 1)
 
     @unittest.skipUnless(shutil.which("git"), "Git is needed for linked worktree tests")
     def test_rejects_unrelated_git_metadata_but_supports_linked_worktrees(self):
