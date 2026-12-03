@@ -12,6 +12,7 @@ import secrets
 import sys
 import webbrowser
 
+from . import __version__
 from .fixtures import prepare_demo
 from .host import CommandError, Workbench
 
@@ -158,15 +159,21 @@ class Request(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"Interleave {__version__}")
     project_source = parser.add_mutually_exclusive_group(required=True)
     project_source.add_argument("--project", type=Path, help="Root of the project you trust")
     project_source.add_argument("--demo", action="store_true", help="Use a synthetic local practice workspace")
     parser.add_argument("--db", type=Path, help="SQLite file outside the project")
     parser.add_argument("--port", type=int, default=0, help="Loopback port (0 selects a free port)")
     parser.add_argument("--no-browser", action="store_true", help="Print the launch URL")
+    parser.add_argument("--herdr-socket", type=Path, help="Observe through this absolute local Herdr socket")
+    parser.add_argument("--herdr-terminal", help="Observe this local Herdr terminal ID, such as t7")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("choose a port between 0 and 65535")
+    if (args.herdr_socket is None) != (args.herdr_terminal is None) or (args.demo and args.herdr_socket is not None):
+        parser.error("use --herdr-socket and --herdr-terminal together with --project")
+    herdr = (args.herdr_socket, args.herdr_terminal) if args.herdr_socket is not None else None
     state_dir = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "interleave"
     try:
         project = state_dir / "demo" if args.demo else args.project.absolute()
@@ -174,7 +181,7 @@ def main():
             prepare_demo(project)
         project_key = hashlib.sha256(os.fsencode(project.resolve(strict=True))).hexdigest()[:24]
         database = args.db or state_dir / "projects" / f"{project_key}.sqlite3"
-        with Workbench(project, database, offline=args.demo) as workbench:
+        with Workbench(project, database, offline=args.demo, herdr=herdr) as workbench:
             with LocalServer(args.port, workbench) as server:
                 launch_url = f"{server.origin}/#{server.token}"
                 if args.no_browser or not webbrowser.open(launch_url):
@@ -183,7 +190,7 @@ def main():
                     server.serve_forever()
                 except KeyboardInterrupt:
                     pass
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         print(f"Interleave: {exc}", file=sys.stderr)
         return 1
     return 0

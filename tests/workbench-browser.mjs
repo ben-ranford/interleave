@@ -151,6 +151,7 @@ try {
   await modal.getByLabel("station.json", { exact: true }).check();
   await modal.getByRole("button", { name: "Review transfer" }).click();
   await modal.getByText(/Artifact: station.json \(revision/).waitFor();
+  await modal.getByText("Destination · Fixture · Questions · Offline", { exact: true }).waitFor();
   await modal.getByRole("button", { name: "Start on Fixture · Questions" }).click();
   await desktop.getByRole("heading", { name: "Inspect the proposed station change", exact: true }).waitFor();
   await desktop.getByText("2 runs", { exact: true }).waitFor();
@@ -277,6 +278,10 @@ try {
   assert.equal((await queryState()).conversations.filter((item) => item.title === "Retry the exact recovered request").length, 1);
   assert.equal(intercepted.length, 3);
   assert.deepEqual(intercepted[1], intercepted[2]);
+  for (const body of intercepted) {
+    assert.equal(body.expected_account, "Offline");
+    assert.equal(body.expected_model, "");
+  }
   assert.deepEqual(errors, []);
   console.log("Workbench browser check passed at 1440px and 390px.");
 } finally {

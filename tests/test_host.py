@@ -20,6 +20,8 @@ from interleave.host import CommandError, Workbench
 
 
 def operation(action, **fields):
+    if action in {"start", "handoff_preview", "handoff_commit"} and fields.get("engine", "").startswith("fixture-"):
+        fields.setdefault("expected_account", "Offline")
     return {"action": action, "op_id": uuid4().hex, **fields}
 
 
@@ -282,7 +284,8 @@ def provider(engine, project, prompt, emit, cancel):
 with patch("interleave.host.run_fixture", provider), Workbench(
     Path(sys.argv[1]), Path(sys.argv[2]), offline=True
 ) as host:
-    host.command({"action": "start", "op_id": "start", "engine": "fixture-question", "text": "Read samples"})
+    host.command({"action": "start", "op_id": "start", "engine": "fixture-question", "text": "Read samples",
+                  "expected_account": "Offline"})
     while not (requests := host.state()["requests"]):
         time.sleep(.01)
     exact = {key: requests[0][key] for key in ("id", "run_id", "conversation_id", "digest")}
@@ -334,6 +337,45 @@ with patch("interleave.host.run_fixture", provider), Workbench(
         with self.assertRaisesRegex(CommandError, "destination changed"):
             self.command("dispatch", **(review | {"expected_text": "Edited"}))
         self.assertEqual(len(self.workbench.state()["runs"]), 2)
+
+    def test_uncommitted_start_recovery_rejects_a_destination_changed_across_restart(self):
+        pending = operation("start", engine="fixture-question", text="Read", expected_model="old")
+        self.workbench.close()
+        self.workbench = Workbench(self.root, self.db, offline=True)
+        original = self.workbench._available_engines
+        with patch.object(self.workbench, "_available_engines", side_effect=lambda: [
+            {**route, "model": "new"} if route["id"] == "fixture-question" else route
+            for route in original()
+        ]):
+            self.assertEqual(self.command("operation_status", id=pending["op_id"]), {"status": "unknown"})
+            with self.assertRaisesRegex(CommandError, "destination changed"):
+                self.workbench.command(pending)
+            self.assertEqual(self.workbench.state()["runs"], [])
+            run = self.begin(expected_model="new")
+            self.request(run)
+
+    def test_handoff_digest_rejects_a_different_target_model(self):
+        first = self.begin()
+        self.command("answer", **self.exact(self.request(first)), text="Juniper")
+        self.finish(first)
+        observed_model = "old"
+        original = self.workbench._available_engines
+
+        def revised_route():
+            return [{**route, "model": observed_model} if route["id"] == "fixture-approval" else route
+                    for route in original()]
+
+        with patch.object(self.workbench, "_available_engines", side_effect=revised_route):
+            context = {"conversation_id": first["conversation_id"], "engine": "fixture-approval",
+                       "text": "Read", "expected_account": "Offline", "expected_model": "old"}
+            preview = self.command("handoff_preview", **context)
+            self.assertEqual((preview["account"], preview["model"]), ("Offline", "old"))
+            observed_model = "new"
+            with self.assertRaisesRegex(CommandError, "destination changed"):
+                self.command("handoff_commit", **context, digest=preview["digest"])
+            with self.assertRaisesRegex(CommandError, "preview changed"):
+                self.command("handoff_commit", **(context | {"expected_model": "new"}), digest=preview["digest"])
+            self.assertEqual(len(self.workbench.state()["runs"]), 1)
 
     def test_operation_lookup_recovers_exact_result_without_writes(self):
         first = operation("start", engine="fixture-question", text="Show samples")

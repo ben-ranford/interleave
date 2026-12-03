@@ -387,6 +387,8 @@ function renderInbox() {
 
 function renderBoard() {
   const fragment = document.createDocumentFragment();
+  const observed = model.state.observed_terminal;
+  if (observed) fragment.append(renderObservedTerminal(observed));
   const filters = node("div", "filters");
   const engineLabelNode = node("label", "", "Engine");
   const statusLabel = node("label", "", "Status");
@@ -449,6 +451,32 @@ function renderBoard() {
   return fragment;
 }
 
+function renderObservedTerminal(observed) {
+  const group = node("section", "board-group");
+  group.append(node("h3", "", "Herdr observation"));
+  const entry = node("div", "row");
+  const header = node("div", "row-line");
+  const phase = model.online ? observed.state : "unavailable";
+  const phases = { live: "Terminal live", finished: "Terminal finished", unavailable: "Unavailable" };
+  header.append(node("strong", "", observed.terminal), statusBadge(phase, phases[phase]));
+  entry.append(header, node("p", "row-meta", "Read-only · This device"));
+  if (!model.online || !model.state.project?.available) {
+    entry.append(node("p", "muted", "The workbench cannot verify current terminal status."));
+  } else if (phase === "unavailable") {
+    entry.append(node("p", "muted", observed.detail));
+  } else if (phase === "live") {
+    const reports = {
+      idle: "Idle", working: "Working", done: "Turn done", blocked: "Blocked", error: "Error", unknown: "Unknown",
+    };
+    const reasons = { auth: "authentication", question: "question", permission: "permission" };
+    const reason = reasons[observed.reported_block_reason];
+    entry.append(node("p", "muted", "Program reports " + reports[observed.reported_status]
+      + (reason ? " · " + reason : "")));
+  }
+  group.append(entry);
+  return group;
+}
+
 function renderData() {
   const group = node("div", "data-view");
   group.append(
@@ -457,6 +485,10 @@ function renderData() {
     node("p", "muted", "Imported sessions open as read-only history."),
   );
   return group;
+}
+
+function reviewedRoute(route) {
+  return { expected_account: route?.account || "", expected_model: route?.model || "" };
 }
 
 function updateComposer() {
@@ -469,7 +501,7 @@ function updateComposer() {
   const blocked = !model.online || model.activeCommand || model.pendingCommand || imported;
   $("engine-detail").textContent = selected?.detail || "";
   $("destination").textContent = [
-    model.state.project?.name, model.state.project?.host, selected?.account,
+    model.state.project?.name, model.state.project?.host, selected?.account, selected?.model,
   ].filter(Boolean).join(" · ");
   $("engine").disabled = imported || !model.state.engines.length;
   $("prompt").disabled = imported;
@@ -705,7 +737,7 @@ function render() {
   replaceRegion("view-content", [
     model.view, model.inboxFilter, model.engineFilter, model.statusFilter, model.online,
     state.engines, state.conversations.map(({ id, title }) => [id, title]),
-    state.runs, state.queue, model.selectedRun, requestStates(state.requests),
+    state.runs, state.queue, model.selectedRun, requestStates(state.requests), state.observed_terminal,
   ], { inbox: renderInbox, board: renderBoard, data: renderData }[model.view]);
   replaceRegion("bench-header", [conversation?.id, conversation?.title, selected, model.online], () => renderHeader(conversation, selected));
   replaceRegion("timeline-content", [runs, events, requestStates(requests), model.online], () => buildTimeline(runs, events, requests));
@@ -910,11 +942,11 @@ function openDispatch(item) {
   }
   const content = node("div", "stack");
   content.append(
-    node("p", "muted", [model.state.project?.name, model.state.project?.host, route.name, route.account].filter(Boolean).join(" · ")),
+    node("p", "muted", [model.state.project?.name, model.state.project?.host, route.name, route.account, route.model].filter(Boolean).join(" · ")),
     node("pre", "scrollbox", item.text),
     dialogActions(confirmButton("Dispatch", async () => {
       requireResult(await command("dispatch", {
-        id: item.id, expected_text: item.text, expected_engine: route.id, expected_account: route.account || "",
+        id: item.id, expected_text: item.text, expected_engine: route.id, ...reviewedRoute(route),
       }, { showError: false }));
       completeDialog("Follow-up dispatch recorded.");
     })),
@@ -949,11 +981,14 @@ function openHandoff(conversationId, destination, goal) {
   const route = engine(destination);
   content.append(
     node("p", "", engineLabel(conversation.engine) + " → " + engineLabel(destination)),
-    node("p", "muted", [model.state.project?.name, model.state.project?.host, route?.account].filter(Boolean).join(" · ")),
+    node("p", "muted", [model.state.project?.name, model.state.project?.host, route?.account, route?.model].filter(Boolean).join(" · ")),
     node("pre", "scrollbox", goal),
     pathsField,
     dialogActions(confirmButton("Review transfer", async () => {
-      const fields = { conversation_id: conversationId, engine: destination, text: goal, paths: selectedPaths(pathsField) };
+      const fields = {
+        conversation_id: conversationId, engine: destination, text: goal, paths: selectedPaths(pathsField),
+        ...reviewedRoute(route),
+      };
       const result = requireResult(await command("handoff_preview", fields, { showError: false }));
       showHandoffPreview(fields, result);
     })),
@@ -963,7 +998,8 @@ function openHandoff(conversationId, destination, goal) {
 
 function showHandoffPreview(fields, result) {
   const content = node("div", "stack");
-  content.append(node("p", "muted", "Destination · " + engineLabel(fields.engine)), node("pre", "scrollbox", result.text));
+  const destination = [engineLabel(result.engine), result.account, result.model].filter(Boolean).join(" · ");
+  content.append(node("p", "muted", "Destination · " + destination), node("pre", "scrollbox", result.text));
   if (result.exclusions?.length) {
     content.append(node("h3", "", "Excluded from transfer"));
     const list = node("ul");
@@ -1318,7 +1354,8 @@ $("composer").addEventListener("submit", async (event) => {
   const selected = $("engine").value;
   const conversationId = model.conversation;
   const conversation = conversationFor(conversationId);
-  if (!text || !engine(selected)?.available) return;
+  const route = engine(selected);
+  if (!text || !route?.available) return;
   cancelDraftTimer();
   if (conversation && conversation.engine !== selected) {
     openHandoff(conversationId, selected, text);
@@ -1327,6 +1364,7 @@ $("composer").addEventListener("submit", async (event) => {
   try {
     const result = requireResult(await command("start", {
       engine: selected, text, conversation_id: conversationId || undefined, expected_rev: conversation?.draft_rev,
+      ...reviewedRoute(route),
     }));
     clearDraft(conversationId);
     const runId = result?.run_id || result?.id;

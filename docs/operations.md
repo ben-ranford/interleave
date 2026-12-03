@@ -2,7 +2,7 @@
 
 ## Choose an engine
 
-Install the relevant provider CLI separately and put it on the host's `PATH`. The engine picker shows setup information and the route before dispatch. A provider account and working connection are required for a live run.
+Set up the provider on the host. For CLI profiles, install the CLI separately and put it on the host's `PATH`. The engine picker shows setup information and the route before dispatch. A provider account and working connection are required for a live run.
 
 | Engine profile | Host setup | Available operations |
 | --- | --- | --- |
@@ -10,10 +10,36 @@ Install the relevant provider CLI separately and put it on the host's `PATH`. Th
 | Codex CLI | Install `codex` and configure your account with its login command. | Start bounded text turns via the CLI. |
 | Codex App Server | Set `OPENAI_API_KEY` in the process environment, or set `INTERLEAVE_CODEX_HOME` to an existing absolute path for a dedicated, authenticated profile. The dedicated profile takes precedence. | Start bounded text turns and answer supported structured questions. Decline provider approval requests. |
 | Claude Code | Install `claude`. Provide `ANTHROPIC_API_KEY`, an absolute executable path in `INTERLEAVE_ANTHROPIC_KEY_HELPER`, or a trusted settings file in `INTERLEAVE_CLAUDE_SETTINGS`. The settings file takes precedence. | Start bounded text turns via the restricted API-key profile. |
+| Grok | Set `XAI_API_KEY`. To select a different xAI model, set `INTERLEAVE_GROK_MODEL`. The default is `grok-4.7`. | Start bounded text turns via the xAI Responses API. |
+| Google Antigravity | Install `google-antigravity==0.1.24` in a separate Python environment. Set `INTERLEAVE_ANTIGRAVITY_PYTHON` to its absolute interpreter path and set `GEMINI_API_KEY`. | Start bounded text turns via the Antigravity Python SDK with tools and subagents disabled. |
 
 An explicit Claude settings file must be an absolute path to a regular file you own. Group and other users must lack write permission on that file. It can select a custom provider endpoint, so check the configuration before dispatch. Claude interactive requests and live provider writes are unavailable in this release. Supported request shapes are covered by offline protocol fixtures.
 
+For Antigravity, use a Python 3.11 or later environment on a platform with an SDK wheel. This example creates the environment outside your project. Supply `GEMINI_API_KEY` through your shell or secret manager before you start Interleave.
+
+```sh
+python3 -m venv ~/.local/share/interleave/antigravity-sdk
+~/.local/share/interleave/antigravity-sdk/bin/python -m pip install google-antigravity==0.1.24
+export INTERLEAVE_ANTIGRAVITY_PYTHON="$HOME/.local/share/interleave/antigravity-sdk/bin/python"
+interleave --project /path/to/project
+```
+
+Grok and Antigravity receive the task text and any excerpts you explicitly select for handoff. Both profiles run with tools disabled. Keep provider keys in the host environment. Provider services handle submitted text under their respective data policies. [xAI Responses API](https://docs.grok.com/developers/rest-api-reference/inference/responses) · [Google Antigravity SDK](https://antigravity.google/docs/sdk/tools/)
+
 The host opens one project per process. Use another host process to open another project. The browser opens to a numeric loopback address with a per-launch secret. Keep that launch URL private. Interleave is intended for one local operator. Remote access, multiple operator accounts, and attaching to existing provider processes are outside its current scope.
+
+## Observe a Herdr terminal
+
+To observe an existing local [Herdr Core](https://herdr.dev/core/) terminal, pass its socket path and terminal ID when you start the workbench.
+
+```sh
+interleave --project /path/to/project \
+  --herdr-socket /path/to/default.sock --herdr-terminal t7
+```
+
+Use the absolute socket path for your running core and the terminal ID shown by `hc`. Herdr's [endpoint rules](https://github.com/herdrdev/herdr-core/blob/master/docs/security.md#state-and-endpoints) explain where the core creates its socket. Both the socket and the connected core must belong to your account. The start directory and any live foreground directory must resolve inside the selected project.
+
+Open **Board** to see the terminal's lifecycle and the program's reported status. A blocked program may indicate a question, permission request, or authentication step. Respond using Herdr. Interleave reads only the selected terminal's metadata, keeps terminal text and credentials out of the workbench, and does not include the observation in session exports. Stop the workbench and launch it without the Herdr flags to remove the observation.
 
 ## Recover after a restart
 

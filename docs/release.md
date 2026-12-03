@@ -18,6 +18,8 @@ The optional browser test uses Node.js, Playwright, and Chromium. With Playwrigh
 
 The Codex CLI text profile returned the expected answer on a read-only synthetic task. Codex App Server request handling is covered by offline protocol fixtures. Claude Code streaming is also covered by offline fixtures. A live Claude run against a configured endpoint returned an error before the answer could be verified.
 
+Grok and Antigravity streaming are covered by offline protocol tests. Herdr observation was verified with an isolated Herdr Core 0.1.23 session and synthetic terminal status. The workbench displayed the live status and cleared it when the terminal finished.
+
 ## Source and dependency provenance
 
 Interleave's code, interface assets, and demo data originate in this repository and use SPDX license identifier `Apache-2.0`. Python, Git, browsers, provider CLIs, and development tools are installed separately under their respective terms. The distribution bundles no third-party runtime packages, downloaded artwork, fonts, or provider binaries.
@@ -46,3 +48,13 @@ shasum -a 256 dist/interleave.spdx.json >> dist/SHA256SUMS
 ```
 
 Record which engine operations passed offline fixtures and which passed live provider checks. If attaching a signature, verify it against the release maintainer's published identity. A checksum is an integrity check.
+
+## Verify the Homebrew release
+
+The tap formula builds from the versioned GitHub source archive. Its SHA-256 must match a fresh download of the published tag. The formula stages a checksum-pinned setuptools wheel for the build and installs the Interleave wheel into a separate runtime environment.
+
+```sh
+brew install --build-from-source ben-ranford/tap/interleave
+brew test ben-ranford/tap/interleave
+interleave --version
+```

@@ -4,10 +4,11 @@ Interleave gives one operator an inbox for agent questions and approvals, a boar
 
 ## Try the offline demo
 
-Run this command from the source directory.
+Install from the Homebrew tap and start the demo.
 
 ```sh
-python3 -m interleave --demo
+brew install ben-ranford/tap/interleave
+interleave --demo
 ```
 
 1. Start one session with **Fixture · Questions** and another with **Fixture · Approvals**.
@@ -20,12 +21,12 @@ The demo uses a synthetic workspace. Runs and queued follow-ups live in the host
 ## Open a project
 
 ```sh
-python3 -m interleave --project /path/to/project
+interleave --project /path/to/project
 ```
 
-Pick a configured engine and check the destination before starting a run. Live engines receive the task and any excerpts selected for handoff. Git is optional and adds diffs against the local index. Follow-up dispatch is manual.
+Pick a configured engine and check the destination before starting a run. Interleave supports Codex, Claude Code, Grok via xAI, and Google Antigravity. Live engines receive the task and any excerpts selected for handoff. The Board can also display read-only status from a selected local Herdr Core terminal. Git is optional and adds diffs against the local index. Follow-up dispatch is manual.
 
-To install from a source checkout, use `python3 -m pip install .` in a virtual environment. Then run `interleave --demo`. The host and UI have zero Python or JavaScript runtime dependencies.
+From a source checkout, run `python3 -m interleave --demo` directly or install with `python3 -m pip install .` in a virtual environment. The host and demo have zero third-party Python or JavaScript runtime dependencies. Antigravity uses an optional SDK in a host-selected Python environment.
 
 - [Engine setup, recovery, and data handling](docs/operations.md)
 - [Tests, source provenance, and release packaging](docs/release.md)

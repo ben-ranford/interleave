@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from . import artifacts, engines
 from .fixtures import FIXTURE_ENGINES, run_fixture
+from .herdr import HerdrObserver
 from .pdf_preview import MAX_PDF_PAGE, pdf_preview_fields
 from .store import Database
 
@@ -60,13 +61,14 @@ def selection(body, key, *, limit=30):
 
 
 class Workbench:
-    def __init__(self, project: Path, database: Path, *, offline=False, clock=time.time):
+    def __init__(self, project: Path, database: Path, *, offline=False, clock=time.time, herdr=None):
         self.project_input = project.absolute()
         self.project = project.resolve(strict=True)
         if not self.project.is_dir():
             raise RuntimeError("Choose a project directory.")
         project_stat = self.project.stat()
         self.project_identity = (project_stat.st_dev, project_stat.st_ino)
+        self.herdr = HerdrObserver(*herdr, self.project, self.project_identity) if herdr and not offline else None
         self.clock = clock
         self.offline = offline
         self.condition = threading.Condition(threading.RLock())
@@ -188,6 +190,7 @@ class Workbench:
         return choices
 
     def state(self):
+        observed = self.herdr.snapshot() if self.herdr else None
         with self.condition:
             imported = self._rows("SELECT path, body, conversation_id FROM imported_artifacts ORDER BY path")
             imported = [dict(path=item["path"], kind=json.loads(item["body"])["kind"], imported=True,
@@ -205,12 +208,15 @@ class Workbench:
             except artifacts.ProjectChangedError:
                 project_artifacts = []
                 project_available = False
+                if observed:
+                    observed = {"terminal": observed["terminal"], "state": "unavailable"}
             return {
                 "cursor": int(self.db.execute("SELECT value FROM metadata WHERE key = 'cursor'").fetchone()[0]),
                 "project": {
                     "id": self.project_id, "name": self.project.name, "host": "This device",
                     "available": project_available,
                 },
+                "observed_terminal": observed,
                 "engines": self._available_engines(),
                 "conversations": self._rows("SELECT * FROM conversations ORDER BY created, rowid"),
                 "runs": self._rows("SELECT * FROM runs ORDER BY created, rowid"),
@@ -271,8 +277,12 @@ class Workbench:
                 raise CommandError(entry.get("detail") or "Set up this engine before starting.", 409)
         raise CommandError("This engine is unavailable.", 409)
 
-    def _route(self, body):
-        return self._route_option(body)["id"]
+    def _reviewed_route(self, body):
+        route = self._route_option(body)
+        expected = body.get("expected_account"), body.get("expected_model", "")
+        if expected != (route.get("account") or "", route.get("model") or ""):
+            raise CommandError("The selected engine destination changed. Review it before sending.", 409)
+        return route
 
     def _new_conversation(self, title, engine, *, imported=False):
         conversation_id = identifier()
@@ -297,7 +307,7 @@ class Workbench:
             raise CommandError("Review the previous outcome before sending this follow-up.", 409)
 
     def _start(self, body):
-        engine = self._route(body)
+        engine = self._reviewed_route(body)["id"]
         prompt = required_text(body, "text")
         if body.get("conversation_id"):
             conversation = self._conversation(body)
@@ -691,8 +701,9 @@ class Workbench:
             raise CommandError("Send the first follow-up or move this item to the front.", 409)
         conversation = self._lookup("conversations", conversation_id, "This conversation no longer exists.")
         route = self._route_option({"engine": conversation["engine"]})
-        expected = (body.get("expected_text"), body.get("expected_engine"), body.get("expected_account"))
-        exact = (row["text"], route["id"], route.get("account") or "")
+        expected = (body.get("expected_text"), body.get("expected_engine"),
+                    body.get("expected_account"), body.get("expected_model", ""))
+        exact = (row["text"], route["id"], route.get("account") or "", route.get("model") or "")
         if expected != exact:
             raise CommandError("The follow-up or its destination changed. Review it before dispatching.", 409)
         return self._schedule(conversation_id, route["id"], row["text"], row["id"])
@@ -701,7 +712,8 @@ class Workbench:
         conversation = self._conversation(body)
         if conversation["imported"]:
             raise CommandError("Imported conversations are read-only.", 409)
-        engine = self._route(body)
+        route = self._reviewed_route(body)
+        engine = route["id"]
         if engine == conversation["engine"]:
             raise CommandError("Choose a different engine for the handoff.")
         self._ensure_boundary(conversation["id"])
@@ -718,6 +730,7 @@ class Workbench:
             raise CommandError("The selected handoff is too large. Select fewer artifacts.")
         preview = {
             "engine": engine, "source_engine": conversation["engine"], "text": prepared,
+            "account": route.get("account") or "", "model": route.get("model") or "",
             "exclusions": ["Earlier transcript", "Pending permissions", "Provider session and credentials",
                            "Binary artifact contents and text beyond the displayed excerpt"],
         }

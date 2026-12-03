@@ -1,4 +1,4 @@
-"""Host-only adapters for the Codex App Server and restricted Claude Code CLI."""
+"""Host-only adapters for managed engine turns."""
 
 import hashlib
 import json
@@ -10,12 +10,19 @@ import shutil
 import stat
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from collections import deque
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
+
+from . import __version__
+from .antigravity_worker import MODEL as ANTIGRAVITY_MODEL
+from .antigravity_worker import SDK_VERSION
+from .grok_worker import model_name
 
 MAX_FRAME = 2 * 1024 * 1024
 MAX_OUTPUT = 128 * 1024
@@ -117,7 +124,87 @@ def capabilities():
             ),
             "account": "Configured Claude endpoint" if explicit_settings else "Anthropic API key",
         },
+        _grok_capability(),
+        _antigravity_capability(),
     ]
+
+
+def _grok_capability():
+    model = model_name()
+    available = model is not None and bool(os.environ.get("XAI_API_KEY"))
+    return {
+        "id": "grok",
+        "name": "Grok",
+        "available": available,
+        "detail": (
+            "Send supplied text to xAI over HTTPS. Tools are disabled."
+            if available else "Set XAI_API_KEY and select a valid Grok model on the host."
+        ),
+        "account": "xAI API",
+        "model": model or "",
+    }
+
+
+def _antigravity_python():
+    path = Path(os.environ.get("INTERLEAVE_ANTIGRAVITY_PYTHON", sys.executable))
+    if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+        return str(path)
+    return None
+
+
+@lru_cache(maxsize=4)
+def _antigravity_sdk_status(python):
+    # Probe metadata without importing the SDK or passing it any credentials.
+    # Restart the host after installing or changing its pinned environment.
+    probe = (
+        "import sys\n"
+        "from importlib.metadata import PackageNotFoundError, version\n"
+        "try:\n"
+        "    installed = version('google-antigravity')\n"
+        "except PackageNotFoundError:\n"
+        "    sys.exit(10)\n"
+        f"sys.exit(0 if installed == {SDK_VERSION!r} else 11)\n"
+    )
+    try:
+        code = subprocess.run(
+            [python, "-I", "-c", probe],
+            env={"PATH": os.defpath},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return "unavailable"
+    return {0: "supported", 10: "missing", 11: "unsupported"}.get(code, "unavailable")
+
+
+def _antigravity_detail(python):
+    if not os.environ.get("GEMINI_API_KEY"):
+        return "Set GEMINI_API_KEY on the host and restart Interleave."
+    if not python:
+        return "Set INTERLEAVE_ANTIGRAVITY_PYTHON to an absolute Python executable and restart Interleave."
+    status = _antigravity_sdk_status(python)
+    if status == "missing":
+        return f"Install google-antigravity=={SDK_VERSION} in the selected Python environment and restart Interleave."
+    if status == "unsupported":
+        return f"The selected Python has an unsupported Antigravity SDK. Install version {SDK_VERSION} and restart Interleave."
+    if status != "supported":
+        return "Interleave could not check the selected Antigravity Python environment. Check the executable and restart."
+    return None
+
+
+def _antigravity_capability():
+    detail = _antigravity_detail(_antigravity_python())
+    return {
+        "id": "antigravity",
+        "name": "Antigravity",
+        "available": detail is None,
+        "detail": detail or f"Send supplied text through the Google Antigravity SDK {SDK_VERSION}. Tools are disabled.",
+        "account": "Google Gemini API",
+        "model": ANTIGRAVITY_MODEL,
+    }
 
 
 def _child_env():
@@ -546,7 +633,7 @@ class _CodexRequests:
 
 def _codex_turn(stream, prompt, output, scratch):
     stream.request(1, "initialize", {
-        "clientInfo": {"name": "interleave", "version": "0.1.0"},
+        "clientInfo": {"name": "interleave", "version": __version__},
         "capabilities": {"experimentalApi": True},
     })
     stream.send({"method": "initialized"})
@@ -642,13 +729,44 @@ def _codex_app_server(executable, scratch, prompt, output, cancel):
         _codex_turn(stream, prompt, output, scratch)
 
 
+def _text_worker(engine, scratch, prompt, output, cancel):
+    if engine == "grok":
+        if not _grok_capability()["available"]:
+            raise RuntimeError("Configure a Grok model and XAI_API_KEY on the host.")
+        python, worker = sys.executable, "grok_worker.py"
+        env = {"XAI_API_KEY": os.environ["XAI_API_KEY"], "INTERLEAVE_GROK_MODEL": model_name()}
+    else:
+        python, worker = _antigravity_python(), "antigravity_worker.py"
+        detail = _antigravity_detail(python)
+        if detail:
+            raise RuntimeError(detail)
+        env = {"GEMINI_API_KEY": os.environ["GEMINI_API_KEY"]}
+    env.update(PATH=os.defpath, TMPDIR=str(scratch))
+    script = Path(__file__).resolve().with_name(worker)
+    with _provider([python, "-I", str(script)], scratch, env, cancel) as stream:
+        stream.write(prompt.encode("utf-8"))
+        stream.process.stdin.close()
+        while True:
+            frame = stream.read()
+            if frame is None:
+                continue
+            kind = frame.get("type")
+            if kind == "accepted":
+                output.acknowledge()
+            elif kind == "message" and output.accepted:
+                output.append(frame.get("text"))
+            elif kind == "done" and output.accepted:
+                return
+            elif kind == "error" and isinstance(frame.get("text"), str):
+                raise RuntimeError(frame["text"])
+            else:
+                raise RuntimeError(PROTOCOL_FAILURE)
+
+
 def run_engine(engine: str, project: Path, prompt: str, emit, cancel: threading.Event):
     """Run one explicit turn using only the supplied text. The project stays on the host."""
-    if engine not in {"codex", "claude"}:
+    if engine not in {"codex", "claude", "grok", "antigravity"}:
         raise RuntimeError("This engine is unavailable.")
-    executable = shutil.which(engine)
-    if executable is None:
-        raise RuntimeError("The provider executable is missing. Install it to continue.")
     try:
         if not isinstance(prompt, str) or len(prompt.encode("utf-8")) > MAX_OUTPUT:
             raise RuntimeError("The input to the engine is too large.")
@@ -657,6 +775,12 @@ def run_engine(engine: str, project: Path, prompt: str, emit, cancel: threading.
     output = _Output(emit)
     with tempfile.TemporaryDirectory(prefix="interleave-engine-") as temporary:
         scratch = Path(temporary)
+        if engine in {"grok", "antigravity"}:
+            _text_worker(engine, scratch, prompt, output, cancel)
+            return
+        executable = shutil.which(engine)
+        if executable is None:
+            raise RuntimeError("The provider executable is missing. Install it to continue.")
         if engine == "claude":
             _claude(executable, scratch, prompt, output, cancel)
         elif _codex_profile() == "cli":
