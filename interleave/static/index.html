@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Interleave</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main-content">Skip to workbench</a>
+  <header class="masthead">
+    <a class="brand" href="/" aria-label="Interleave home">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Interleave</span>
+    </a>
+    <div class="workspace"><span class="workspace-label">Project</span> <strong id="project-name">Connecting…</strong></div>
+    <div class="host"><span id="connection" class="signal">Connecting</span><span id="host-name"></span></div>
+  </header>
+
+  <section id="recovery" class="recovery" aria-labelledby="recovery-title" hidden>
+    <div>
+      <h2 id="recovery-title">Check last action</h2>
+      <p id="recovery-detail" role="status"></p>
+    </div>
+    <div class="actions">
+      <button id="check-delivery" class="button" type="button">Check delivery</button>
+      <button id="retry-delivery" class="button primary" type="button" hidden>Retry same action</button>
+    </div>
+  </section>
+  <main id="main-content" class="application" tabindex="-1">
+    <section class="overview" aria-labelledby="overview-title">
+      <div class="heading">
+        <h1 id="overview-title">Inbox</h1>
+        <button id="new-session" class="button primary" type="button"><span aria-hidden="true">+</span> New session</button>
+      </div>
+      <nav class="views" aria-label="Workspace views">
+        <button id="view-inbox" type="button" aria-pressed="true">Inbox <span id="inbox-count" class="count"></span></button>
+        <button id="view-board" type="button" aria-pressed="false">Board</button>
+        <button id="view-data" type="button" aria-pressed="false">Data</button>
+      </nav>
+      <div id="view-content"></div>
+    </section>
+
+    <section class="workbench" aria-labelledby="bench-title">
+      <header class="bench-header" id="bench-header"></header>
+      <div class="bench-grid">
+        <div class="conversation">
+          <section class="timeline" aria-labelledby="timeline-title">
+            <div class="section-heading"><h3 id="timeline-title">Timeline</h3><span id="timeline-meta" class="muted"></span></div>
+            <div id="timeline-content" role="region" aria-label="Session transcript" tabindex="0"></div>
+          </section>
+          <form class="composer" id="composer">
+            <div class="compose-route">
+              <div><label for="engine">Engine</label><select id="engine"></select></div>
+              <p id="destination" class="destination"></p>
+            </div>
+            <p id="engine-detail" class="muted"></p>
+            <label for="prompt" id="prompt-label">Task</label>
+            <textarea id="prompt" rows="4" required placeholder="What should the agent work on?"></textarea>
+            <div class="compose-actions">
+              <span id="draft-state" class="muted" role="status"></span>
+              <button id="queue-submit" type="button" class="button" hidden>Queue follow-up</button>
+              <button id="run-submit" class="button primary" type="submit">Start run</button>
+            </div>
+          </form>
+        </div>
+
+        <aside class="inspector" aria-label="Session inspector">
+          <nav class="views inspector-views" aria-label="Session details">
+            <button id="show-files" type="button" aria-pressed="true">Files</button>
+            <button id="show-queue" type="button" aria-pressed="false">Queue <span id="queue-count" class="count"></span></button>
+            <button id="show-receipts" type="button" aria-pressed="false">Receipts</button>
+          </nav>
+          <div id="inspector-content"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div class="notification" id="notice" hidden>
+    <p id="notice-message" role="status"></p>
+    <button id="dismiss-notice" type="button" class="button">Dismiss</button>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-inner">
+      <div class="section-heading"><h2 id="dialog-title"></h2><button class="button" id="close-dialog" type="button">Close</button></div>
+      <div id="dialog-content"></div>
+    </div>
+  </dialog>
+  <input type="file" id="import-file" accept=".json,application/json" hidden>
+</body>
+</html>
