@@ -331,7 +331,7 @@ class Workbench:
         )
         if queue_id is not None:
             self.db.execute("UPDATE queue SET status = 'dispatching', run_id = ? WHERE id = ?", (run_id, queue_id))
-        self._receipt(run_id, "queued", "Dispatch intent is stored.")
+        self._receipt(run_id, "queued", "Task saved for dispatch.")
         self._event(run_id, "user", prompt)
         return {"run_id": run_id, "conversation_id": conversation_id}, conversation_id, (
             lambda: self._launch(run_id, engine, prompt)
@@ -395,7 +395,7 @@ class Workbench:
             self._verify_project()
             runner(engine, self.project, prompt, emit, cancel)
             self._finish(run_id, "cancelled" if cancel.is_set() else "succeeded",
-                         "Run cancelled." if cancel.is_set() else "The engine returned a successful outcome.")
+                         "Run cancelled." if cancel.is_set() else "The engine finished the run.")
         except RuntimeError as exc:
             self._finish(run_id, "cancelled" if cancel.is_set() else "failed",
                          "Run cancelled." if cancel.is_set() else self._safe_text(str(exc), 1000))
@@ -444,7 +444,7 @@ class Workbench:
 
     def _decision_uncertain(self, run_id, request_id):
         self.db.execute("UPDATE requests SET status = 'uncertain' WHERE id = ?", (request_id,))
-        self._receipt(run_id, "uncertain", "Delivery of the operator decision could not be confirmed.",
+        self._receipt(run_id, "uncertain", "Interleave could not confirm delivery of your response.",
                       "decision", request_id)
 
     def _withdraw(self, run_id, payload):
@@ -481,7 +481,7 @@ class Workbench:
                 "approved" if row["response"] == "approve" else "denied"
             )
             self.db.execute("UPDATE requests SET status = ? WHERE id = ?", (status, row["id"]))
-            self._receipt(run_id, "delivered", "The adapter wrote the decision to the provider transport.",
+            self._receipt(run_id, "delivered", "The adapter wrote your response to the provider connection.",
                           "decision", row["id"])
             self._event(run_id, "decision", f"Request {status}.")
             self._request_resolved(run_id)
@@ -546,9 +546,9 @@ class Workbench:
             if row["status"] == "submitted":
                 with self.db:
                     self.db.execute("UPDATE requests SET status = 'claimed' WHERE id = ?", (request_id,))
-                    self._receipt(run_id, "accepted", "The adapter took the decision for dispatch.",
+                    self._receipt(run_id, "accepted", "The adapter accepted your response for delivery.",
                                   "decision", request_id)
-                    self._event(run_id, "decision", "The adapter took the decision for dispatch.")
+                    self._event(run_id, "decision", "The adapter accepted your response for delivery.")
                     self._request_resolved(run_id)
                 return row["response"]
             self.condition.wait(min(0.2, max(0.0, expires - self.clock())))
@@ -579,7 +579,7 @@ class Workbench:
         handle = self.handles.get(run["id"])
         if run["status"] not in ACTIVE_RUNS or handle is None:
             raise CommandError("This run has already stopped.", 409)
-        self._receipt(run["id"], "queued", "The operator requested cancellation.", "cancellation")
+        self._receipt(run["id"], "queued", "Stop requested.", "cancellation")
         return {"run_id": run["id"]}, run["conversation_id"], handle[0].set
 
     def _answer(self, body):
@@ -609,7 +609,7 @@ class Workbench:
                 raise CommandError("Choose one of the options shown for this question.")
         self.db.execute("UPDATE requests SET status = 'submitted', response = ? WHERE id = ?",
                         (response, row["id"]))
-        self._receipt(run_id, "queued", "The exact request decision is stored.", "decision", row["id"])
+        self._receipt(run_id, "queued", "Response saved for delivery.", "decision", row["id"])
         return {"id": row["id"], "status": "submitted"}, conversation_id, None
 
     def _draft(self, body):
@@ -864,6 +864,6 @@ class Workbench:
             raise CommandError("This run does not require reconciliation.", 409)
         self.db.execute("UPDATE runs SET status = 'reconciled', updated = ? WHERE id = ?",
                         (self.clock(), run_id))
-        self._receipt(run_id, "reconciled", "The operator reviewed the prior outcome.")
-        self._event(run_id, "status", "Prior dispatch acknowledged. The host did not resend it.")
+        self._receipt(run_id, "reconciled", "You reviewed the previous outcome.")
+        self._event(run_id, "status", "Review recorded. The host did not resend the task.")
         return {"run_id": run_id}, run["conversation_id"], None

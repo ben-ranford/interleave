@@ -13,7 +13,7 @@ const signatures = new Map();
 const MAX_ARCHIVE_BYTES = 1_500_000;
 const MAX_IMPORT_FILE_BYTES = 2_000_000;
 const readActions = new Set(["artifact_read", "handoff_preview", "export", "operation_status"]);
-const reviewDelivery = "Check the earlier action’s delivery before sending another change.";
+const reviewDelivery = "Check delivery for the last action before trying another.";
 const activeStatuses = ["starting", "running", "awaiting_input"];
 const statusNames = {
   starting: "Starting", running: "Running", awaiting_input: "Needs input",
@@ -24,7 +24,7 @@ const statusNames = {
   uncertain: "Needs reconciliation", queued: "Queued", dispatching: "Dispatching",
   sent: "Sent", accepted: "Accepted", rejected: "Rejected",
 };
-const hiddenText = "No local host session. Open the launch URL from the Interleave process.";
+const hiddenText = "Open the current launch URL from Interleave to reconnect.";
 let token = sessionStorage.getItem("interleave-token") || "";
 if (/^#[A-Za-z0-9_-]{43}$/.test(location.hash)) {
   token = location.hash.slice(1);
@@ -234,7 +234,7 @@ function renderRecovery() {
   if ($("recovery").hidden) return;
   $("recovery-detail").textContent = model.delivery === "unknown"
     ? "The host has no receipt for this action. Retrying uses the same operation ID."
-    : "The last change has no confirmed receipt in this tab. Check delivery before sending another change.";
+    : "Delivery is unconfirmed. Check for a receipt before making another change.";
   $("check-delivery").disabled = !model.online || model.activeCommand;
   $("retry-delivery").disabled = !model.online || model.activeCommand;
   $("retry-delivery").hidden = model.delivery !== "unknown";
@@ -364,7 +364,8 @@ function renderInbox() {
     return status === "pending";
   }).slice().reverse();
   if (!requests.length) {
-    fragment.append(empty(model.online ? "No requests in this view." : "The host is unavailable. Saved work appears when it reconnects."));
+    const message = model.inboxFilter === "pending" ? "No pending requests." : "No matching requests.";
+    fragment.append(empty(model.online ? message : "Interleave cannot reach the host."));
     return fragment;
   }
   const list = node("div", "lists");
@@ -426,7 +427,7 @@ function renderBoard() {
     heading.append(node("span", "count", matches.length + followUps.length));
     group.append(heading);
     if (!matches.length && !followUps.length) {
-      group.append(node("p", "muted", id === "queued" ? "No follow-ups" : "No sessions"));
+      group.append(node("p", "muted", id === "queued" ? "No follow-ups" : "No runs"));
     } else {
       const list = node("div", "lists");
       for (const run of matches) {
@@ -461,7 +462,7 @@ function renderObservedTerminal(observed) {
   header.append(node("strong", "", observed.terminal), statusBadge(phase, phases[phase]));
   entry.append(header, node("p", "row-meta", "Read-only · This device"));
   if (!model.online || !model.state.project?.available) {
-    entry.append(node("p", "muted", "The workbench cannot verify current terminal status."));
+    entry.append(node("p", "muted", "Interleave could not verify this terminal’s status."));
   } else if (phase === "unavailable") {
     entry.append(node("p", "muted", observed.detail));
   } else if (phase === "live") {
@@ -480,9 +481,9 @@ function renderObservedTerminal(observed) {
 function renderData() {
   const group = node("div", "data-view");
   group.append(
-    button("Export selected data", openExport, { key: "export", disabled: !model.online || !model.state.conversations.length }),
+    button("Export archive", openExport, { key: "export", disabled: !model.online || !model.state.conversations.length }),
     button("Import archive", () => $("import-file").click(), { key: "import", disabled: !model.online }),
-    node("p", "muted", "Imported sessions open as read-only history."),
+    node("p", "muted", "Archives open as read-only history."),
   );
   return group;
 }
@@ -539,7 +540,7 @@ function renderComposer() {
 function renderHeader(conversation, run) {
   const fragment = document.createDocumentFragment();
   const title = node("div");
-  const heading = node("h2", "", conversation?.title || "New session");
+  const heading = node("h2", "", conversation?.title || "New run");
   heading.id = "bench-title";
   heading.tabIndex = -1;
   title.append(heading);
@@ -559,7 +560,7 @@ function renderHeader(conversation, run) {
       controls.append(button("Reconcile", () => openReconcile(run), { key: "reconcile-run", disabled: !model.online }));
     }
     if (!activeStatuses.includes(run.status) && run.status !== "interrupted") {
-      controls.append(button("Delete session", () => openDelete(conversation), { key: "delete-session", disabled: !model.online }));
+      controls.append(button("Delete conversation", () => openDelete(conversation), { key: "delete-session", disabled: !model.online }));
     }
     fragment.append(controls);
   }
@@ -586,7 +587,7 @@ function renderRequest(request, run) {
     if (isQuestion) {
       controls.append(button("Reply", () => openReply(request, run), { key: "reply-" + request.id, disabled: !model.online }));
     } else {
-      controls.append(button("Review decision", () => openDecision(request, run), { key: "approve-" + request.id, disabled: !model.online }));
+      controls.append(button("Review approval", () => openDecision(request, run), { key: "approve-" + request.id, disabled: !model.online }));
     }
     article.append(controls);
   }
@@ -614,7 +615,7 @@ function appendEvents(fragment, events) {
 }
 
 function buildTimeline(runs, events, requests) {
-  if (!runs.length) return empty("Choose an engine and enter a task to begin.");
+  if (!runs.length) return empty("Choose an engine and enter a task.");
   const fragment = document.createDocumentFragment();
   for (const run of runs) {
     const section = node("section", "run-entry");
@@ -668,14 +669,14 @@ function renderFiles() {
 }
 
 function renderQueue(queue) {
-  if (!model.conversation) return empty("Open a session to see its follow-ups.");
+  if (!model.conversation) return empty("Open a conversation to see its follow-ups.");
   if (!queue.length) return empty("No follow-ups queued.");
   const content = node("div", "stack");
   const latest = latestRun(model.conversation);
   const pending = queue.filter((item) => item.status === "queued");
   const paused = Boolean(latest && latest.status !== "succeeded" && latest.status !== "reconciled");
   const uncertain = queue.some((item) => item.status === "uncertain");
-  if (paused) content.append(node("p", "muted", "Follow-up delivery is paused. Finish or reconcile the current run before dispatch."));
+  if (paused) content.append(node("p", "muted", "Finish or reconcile the current run before sending a follow-up."));
   for (const item of queue) {
     const card = node("article", "item");
     const header = node("div", "section-heading");
@@ -894,16 +895,16 @@ function openDecision(request, run) {
 }
 
 function openStop(run) {
-  showConfirmation("Stop this run?", "The host will request cancellation for this run.", "Stop run", "stop", { run_id: run.id });
+  showConfirmation("Stop this run?", "Interleave will ask the engine to stop this run.", "Stop run", "stop", { run_id: run.id });
 }
 
 function openReconcile(run) {
-  showConfirmation("Reconcile interrupted run", "Check the provider before continuing. This clears the interruption without sending the previous task again.", "Confirm reconciliation", "reconcile", { run_id: run.id });
+  showConfirmation("Reconcile this run?", "Check the outcome with the provider first. Interleave will record your review. It won’t resend the task.", "Confirm reconciliation", "reconcile", { run_id: run.id });
 }
 
 function openDelete(conversation) {
   if (!conversation) return;
-  showConfirmation("Delete this session?", "Interleave will remove its timeline and queued follow-ups from the local database.", "Delete session", "delete", { conversation_id: conversation.id }, "button danger");
+  showConfirmation("Delete this conversation?", "This removes the local history and queued follow-ups. Saved archives stay on disk.", "Delete conversation", "delete", { conversation_id: conversation.id }, "button danger");
 }
 
 function showConfirmation(title, text, label, action, fields, className) {
@@ -1001,7 +1002,7 @@ function showHandoffPreview(fields, result) {
   const destination = [engineLabel(result.engine), result.account, result.model].filter(Boolean).join(" · ");
   content.append(node("p", "muted", "Destination · " + destination), node("pre", "scrollbox", result.text));
   if (result.exclusions?.length) {
-    content.append(node("h3", "", "Excluded from transfer"));
+    content.append(node("h3", "", "Excluded from handoff"));
     const list = node("ul");
     const exclusions = Array.isArray(result.exclusions) ? result.exclusions : [result.exclusions];
     for (const item of exclusions) list.append(node("li", "", item));
@@ -1012,7 +1013,7 @@ function showHandoffPreview(fields, result) {
     clearDraft(fields.conversation_id);
     completeDialog("Handoff started.");
   })));
-  openDialog("Confirm context transfer", content);
+  openDialog("Review handoff", content);
 }
 
 async function openArtifact(path, page, expanded = false) {
@@ -1110,7 +1111,7 @@ function inertMarkup(source) {
       queue.push([copy, child.firstChild, depth + 1]);
     }
   }
-  if (!preview.hasChildNodes()) preview.append(node("p", "muted", "No text available to preview."));
+  if (!preview.hasChildNodes()) preview.append(node("p", "muted", "No text to preview."));
   return preview;
 }
 
@@ -1260,7 +1261,7 @@ $("import-file").addEventListener("change", async (event) => {
     const content = node("div", "stack");
     content.append(node("p", "", "Import " + file.name + " as read-only history."), dialogActions(confirmButton("Import archive", async () => {
       requireResult(await command("import", { archive }, { showError: false }));
-      completeDialog("Archive imported. Open the Board to view sessions.");
+      completeDialog("Archive imported. Open the Board to see its conversations.");
     })));
     openDialog("Confirm import", content);
   } catch (error) {

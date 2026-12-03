@@ -11,16 +11,53 @@ package="$root/native"
 output="$root/dist"
 target="$output/Interleave.app"
 
-set -- --build-system native
-if [ -n "${INTERLEAVE_MAC_SDK:-}" ]; then
-    export SDKROOT="$INTERLEAVE_MAC_SDK"
-    set -- "$@" --sdk "$SDKROOT"
+version=$(sed -nE 's/^__version__ = "([0-9]+[.][0-9]+[.][0-9]+)"$/\1/p' "$root/interleave/__init__.py")
+if [ -z "$version" ]; then
+    printf '%s\n' 'Read a three-part version from interleave/__init__.py.' >&2
+    exit 1
 fi
-swift build --package-path "$package" --configuration release "$@" --product InterleaveMac
-binary_dir=$(swift build --package-path "$package" --configuration release "$@" --show-bin-path)
+
 mkdir -p "$output"
 staging=$(mktemp -d "$output/.mac-build.XXXXXXXX")
 trap 'rm -rf "$staging"' EXIT
+
+# Some Command Line Tools SDKs declare SwiftUI macros but omit the macro plugin.
+# Check SDKs from the selected tools so a local source install can still build.
+sdk=${INTERLEAVE_MAC_SDK:-}
+if [ -z "$sdk" ]; then
+    cat > "$staging/probe.swift" <<'SWIFT'
+import SwiftUI
+struct Probe: View {
+    @State private var counter = 0
+    var body: some View { Text(counter, format: .number) }
+}
+SWIFT
+    sdk=$(xcrun --sdk macosx --show-sdk-path)
+    if ! swiftc -sdk "$sdk" -typecheck "$staging/probe.swift" >"$staging/probe.log" 2>&1; then
+        sdk_dir=$(dirname "$sdk")
+        sdk=
+        for candidate in "$sdk_dir"/MacOSX[0-9]*.sdk; do
+            if [ -d "$candidate" ] && swiftc -sdk "$candidate" -typecheck "$staging/probe.swift" >/dev/null 2>&1; then
+                sdk=$candidate
+                break
+            fi
+        done
+        if [ -z "$sdk" ]; then
+            cat "$staging/probe.log" >&2
+            printf '%s\n' 'Select Xcode or Command Line Tools with an SDK that supports SwiftUI.' >&2
+            exit 1
+        fi
+    fi
+fi
+
+export SDKROOT="$sdk"
+set -- --build-system native --sdk "$SDKROOT"
+if [ "${INTERLEAVE_MAC_HOMEBREW:-0}" = 1 ]; then
+    # Homebrew already sandboxes the build; macOS cannot nest the SwiftPM sandbox.
+    set -- "$@" --disable-sandbox
+fi
+swift build --package-path "$package" --configuration release "$@" --product InterleaveMac
+binary_dir=$(swift build --package-path "$package" --configuration release "$@" --show-bin-path)
 bundle="$staging/Interleave.app"
 mkdir -p "$bundle/Contents/MacOS"
 install -m 755 "$binary_dir/InterleaveMac" "$bundle/Contents/MacOS/InterleaveMac"
@@ -59,7 +96,13 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-plutil -lint "$bundle/Contents/Info.plist"
+plist="$bundle/Contents/Info.plist"
+plutil -insert CFBundleShortVersionString -string "$version" "$plist"
+plutil -insert CFBundleVersion -string "$version" "$plist"
+if [ "${INTERLEAVE_MAC_HOMEBREW:-0}" = 1 ]; then
+    plutil -insert InterleaveHomebrew -bool YES "$plist"
+fi
+plutil -lint "$plist"
 codesign --force --sign - "$bundle"
 codesign --verify "$bundle"
 if [ -e "$target" ]; then

@@ -33,7 +33,7 @@ struct InboxView: View {
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 15) {
-                        ScreenHeading("Inbox", subtitle: "Questions and approvals that need your input.")
+                        ScreenHeading("Inbox", subtitle: "")
                         Picker("Requests", selection: $filter) {
                             ForEach(RequestFilter.allCases, id: \.self) { item in
                                 Text(item.rawValue).tag(item)
@@ -89,7 +89,7 @@ struct InboxView: View {
         }
         .sheet(item: $review) { opened in
             RequestReviewSheet(review: opened) {
-                receiptMessage = "Decision recorded. The run’s receipts show delivery."
+                receiptMessage = "Response saved. Check Receipts for delivery."
                 review = nil
             }
             .environmentObject(host)
@@ -103,11 +103,11 @@ struct InboxView: View {
 
     private var emptyInbox: some View {
         ContentUnavailableView {
-            Label(filter == .waiting ? "All caught up" : "No requests here", systemImage: "tray")
+            Label(filter == .waiting ? "No pending requests" : "No matching requests", systemImage: "tray")
         } description: {
-            Text(filter == .waiting
-                 ? "New questions and approvals appear here while a run is active."
-                 : "Requests appear here as their status changes.")
+            if filter == .waiting {
+                Text("Questions and approvals appear here during a run.")
+            }
         } actions: {
             if filter == .waiting {
                 Button("New Run…", action: newRun)
@@ -233,7 +233,7 @@ private struct RequestReviewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ScreenHeading(question ? "Reply to question" : "Review approval",
-                          subtitle: "The decision applies to this request only.")
+                          subtitle: "Your response applies to this request only.")
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(request.text("text"))
@@ -243,11 +243,11 @@ private struct RequestReviewSheet: View {
                     RequestScope(request: request, showDigest: !question)
                     if question { replyInput }
                     if !question, !request.flag("approvable") {
-                        Label("This engine permits denial only.", systemImage: "info.circle")
+                        Label("You can only deny requests from this engine.", systemImage: "info.circle")
                             .foregroundStyle(.secondary)
                     }
                     if !isCurrent {
-                        Label("This request changed, expired, or was already resolved.", systemImage: "exclamationmark.circle")
+                        Label("This request is no longer open. Check the Inbox for its current status.", systemImage: "exclamationmark.circle")
                             .foregroundStyle(.secondary)
                     }
                     if !actionError.isEmpty {

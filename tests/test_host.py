@@ -159,6 +159,10 @@ class HostTest(unittest.TestCase):
             self.command("dispatch", id=one["id"], expected_text="First",
                          expected_engine="fixture-question", expected_account="Offline")
         self.command("reconcile", run_id=interrupted["run_id"])
+        self.assertIn(
+            "Review recorded. The host did not resend the task.",
+            [event["text"] for event in self.workbench.state()["events"] if event["run_id"] == interrupted["run_id"]],
+        )
         self.assertEqual(len(self.workbench.state()["runs"]), 2)
         self.command("queue_remove", id=one["id"])
 

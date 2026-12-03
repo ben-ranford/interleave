@@ -83,7 +83,7 @@ struct HandoffView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Review Transfer") { prepare() }
+                Button("Review Handoff") { prepare() }
                     .buttonStyle(.borderedProminent)
                     .disabled(!host.detailReady || route.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -99,16 +99,16 @@ struct HandoffView: View {
             || route.text("account") != item.preview.text("account")
             || route.text("model") != item.preview.text("model")
         return VStack(alignment: .leading, spacing: 12) {
-            DetailSheetHeader(title: "Confirm context transfer", description: project)
+            DetailSheetHeader(title: "Review handoff", description: project)
             LabeledContent("Destination", value: reviewedRoute)
             DetailReviewText(text: item.preview.text("text")).frame(minHeight: 120)
             if let excluded = item.preview["exclusions"] as? [String], !excluded.isEmpty {
-                Text("Excluded from transfer").font(.headline)
+                Text("Excluded from handoff").font(.headline)
                 ForEach(excluded, id: \.self) { value in
                     Label(value, systemImage: "minus").font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if changed { DetailError(message: "The destination changed. Review the transfer again.") }
+            if changed { DetailError(message: "The destination changed. Go back to review the handoff again.") }
             HStack {
                 Button("Back") {
                     prepared = nil

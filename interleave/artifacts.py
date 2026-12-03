@@ -208,7 +208,7 @@ def _mime(path, kind, data):
     }
     if kind == "image" and valid.get(mime):
         return mime
-    raise ValueError("The file content does not match its advertised format.")
+    raise ValueError("The file content does not match its extension.")
 
 
 def _git_marker(path):
@@ -354,7 +354,7 @@ def save_artifact(
     except UnicodeEncodeError as error:
         raise ValueError("The new content must be UTF-8 text.") from error
     if len(data) > MAX_TEXT:
-        raise ValueError("The new file content is too large.")
+        raise ValueError("The edited file is too large to save.")
     name = parts[-1]
     with _SAVE_LOCK, _parent(root, parts, identity) as parent:
         old, info = _read(parent, name, MAX_TEXT)

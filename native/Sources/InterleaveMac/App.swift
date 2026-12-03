@@ -242,7 +242,7 @@ private struct AppShell: View {
                     ContentUnavailableView {
                         Label("No conversations yet", systemImage: "text.bubble")
                     } description: {
-                        Text("Start a run to open its transcript, files, and follow-ups.")
+                        Text("Start a run to open its conversation.")
                     } actions: {
                         Button("New Run…") { startRequested = true }
                             .disabled(!canStart)
@@ -259,16 +259,15 @@ private struct AppShell: View {
     private var welcomeScreen: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                ScreenHeading("Open a workspace", subtitle: "Interleave keeps session history and artifacts on this Mac.")
+                ScreenHeading("Open a workspace", subtitle: "Conversation history stays on this Mac.")
                 VStack(alignment: .leading, spacing: 10) {
-                    SectionLabel("Start with a local folder")
                     Button(action: openDemo) {
-                        ShellRow(title: "Juniper demo", subtitle: "A sample workspace with two offline engines.",
+                        ShellRow(title: "Juniper demo", subtitle: "Try questions and approvals without an account.",
                                  icon: "sparkles", badge: "Offline", tint: .indigo)
                     }
                     .buttonStyle(.plain)
                     Button(action: chooseProject) {
-                        ShellRow(title: "Open Project…", subtitle: "Choose a folder to scope artifacts and run history.",
+                        ShellRow(title: "Open Project…", subtitle: "Choose the folder Interleave can read.",
                                  icon: "folder", badge: "This Mac", tint: .secondary)
                     }
                     .buttonStyle(.plain)
@@ -336,11 +335,11 @@ private struct AppShell: View {
             Image(systemName: "exclamationmark.circle")
                 .foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 3) {
-                Text(host.pending ? "Delivery needs checking" : "Local host offline")
+                Text(host.pending ? "Delivery unconfirmed" : "Local host offline")
                     .font(.callout.weight(.semibold))
                 if host.pending {
                     Text(host.retryAllowed
-                         ? "The host found no receipt. Retrying uses the same operation."
+                         ? "The host has no receipt. Retrying uses the same operation ID."
                          : "Check for a receipt before sending anything again.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -416,11 +415,11 @@ private struct AppShell: View {
 
     private func projectReview(_ url: URL) -> some View {
         VStack(alignment: .leading, spacing: 15) {
-            ScreenHeading("Trust this project folder?", subtitle: "Interleave can read project files and save supported edits you confirm.")
+            ScreenHeading("Trust this project folder?", subtitle: "Interleave can read files in this folder. Saving an edit requires your approval.")
             Text(url.path)
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
-            Text("A live engine receives the task text and any excerpts you select for handoff.")
+            Text("The engine receives the task and any file excerpts you select for a handoff.")
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()

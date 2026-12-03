@@ -19,7 +19,7 @@ struct MacSettings: View {
 
     var body: some View {
         Form {
-            ScreenHeading("Settings", subtitle: "Manage this Mac’s host, available engines, and observed terminal.")
+            ScreenHeading("Settings", subtitle: "")
                 .listRowBackground(Color.clear)
 
             Section("Local host") {
@@ -40,7 +40,7 @@ struct MacSettings: View {
                 HStack {
                     Button("Choose Executable…", action: chooseHost)
                     if host.hostExecutable != nil {
-                        Button("Use Automatic Discovery") { host.hostExecutable = nil }
+                        Button("Find Host Automatically") { host.hostExecutable = nil }
                     }
                     Spacer()
                     if host.phase == "offline" || connected {
@@ -72,11 +72,11 @@ struct MacSettings: View {
             }
 
             Section("Herdr observation") {
-                Text("Observe a terminal in the selected local project. Herdr handles input in its own window.")
+                Text("View the status of a terminal in this project. Use Herdr to enter commands.")
                     .foregroundStyle(.secondary)
                 TextField("Socket path", text: $host.herdrSocketPath, prompt: Text("/absolute/path/to/herdr.sock"))
                 TextField("Terminal ID", text: $host.herdrTerminalID, prompt: Text("t7"))
-                Text("Use both fields to observe a terminal. Clear both to disconnect observation. Changes apply the next time you open a project.")
+                Text("Enter both values to observe a terminal. Clear both to stop. Changes apply when you open a project.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 if !observed.isEmpty {
@@ -157,7 +157,7 @@ struct MacSettings: View {
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
             if !canExecute {
-                Text("Choose a file that has permission to execute.")
+                Text("Choose an executable file.")
                     .foregroundStyle(.secondary)
             }
             HStack {

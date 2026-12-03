@@ -23,6 +23,11 @@ final class HostModel: ObservableObject {
             let url = URL(fileURLWithPath: configured)
             return configured.hasPrefix("/") && isExecutable(url) ? url : nil
         }
+        if isHomebrewBundle {
+            guard let brewKeg else { return nil }
+            let executable = brewKeg.appendingPathComponent("bin/interleave").resolvingSymlinksInPath()
+            return executable.path.hasPrefix(brewKeg.path + "/") && isExecutable(executable) ? executable : nil
+        }
         return ["/opt/homebrew/bin/interleave", "/usr/local/bin/interleave", NSHomeDirectory() + "/.local/bin/interleave"]
             .map { URL(fileURLWithPath: $0) }
             .first(where: isExecutable)
@@ -37,6 +42,8 @@ final class HostModel: ObservableObject {
     private let preferences: UserDefaults
     private let environment: [String: String]
     private let pendingDirectory: URL
+    private let isHomebrewBundle: Bool
+    private let brewKeg: URL?
     private var workspace: Workspace?
     private var generation = 0
     private var revision = 0
@@ -51,10 +58,24 @@ final class HostModel: ObservableObject {
 
     init(
         preferences: UserDefaults = .standard,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        bundle: Bundle = .main
     ) {
         self.preferences = preferences
         self.environment = environment
+        isHomebrewBundle = bundle.object(forInfoDictionaryKey: "InterleaveHomebrew") as? Bool == true
+        let installedBundle = bundle.bundleURL.resolvingSymlinksInPath()
+        let keg = installedBundle.deletingLastPathComponent()
+        let rack = keg.deletingLastPathComponent()
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        if isHomebrewBundle, installedBundle.lastPathComponent == "Interleave.app",
+           rack.lastPathComponent == "interleave", rack.deletingLastPathComponent().lastPathComponent == "Cellar",
+           let version, let kegVersion = keg.lastPathComponent.split(separator: "_", maxSplits: 1).first,
+           kegVersion == version {
+            brewKeg = keg
+        } else {
+            brewKeg = nil
+        }
         hostExecutable = preferences.string(forKey: "HostExecutable").map { URL(fileURLWithPath: $0) }
         let stateDirectory = environment["XDG_STATE_HOME"].flatMap { override in
             override.hasPrefix("/") ? URL(fileURLWithPath: override, isDirectory: true) : nil
@@ -132,7 +153,7 @@ final class HostModel: ObservableObject {
     func command(_ action: String, _ fields: JSONObject = [:]) async throws -> JSONObject {
         let changesState = !Self.reads.contains(action)
         guard let client, phase == "online", !busy else {
-            throw HostError.unavailable("Wait for the local host to become ready.")
+            throw HostError.unavailable("The local host is busy or offline. Try again when it is ready.")
         }
         if changesState && (pending || recoveryUnavailable) { throw HostError.uncertain }
         var body = fields
@@ -183,6 +204,10 @@ final class HostModel: ObservableObject {
     private func launch() {
         guard let workspace else { return }
         guard let executable = resolvedHostExecutable else {
+            if isHomebrewBundle, hostExecutable == nil, environment["INTERLEAVE_HOST_EXECUTABLE"] == nil {
+                failLaunch("Open Interleave with interleave-mac, or choose the host in Settings.")
+                return
+            }
             failLaunch("Install the Interleave host or select its executable in Settings.")
             return
         }
@@ -340,7 +365,7 @@ final class HostModel: ObservableObject {
             return
         } catch {
             recoveryUnavailable = true
-            errorMessage = "Interleave could not read saved delivery information for this workspace."
+            errorMessage = "Interleave could not read this workspace’s saved delivery record."
         }
     }
 
@@ -362,7 +387,7 @@ final class HostModel: ObservableObject {
             }
             retryAllowed = false
         } catch {
-            throw HostError.unavailable("Interleave could not save delivery information for this workspace.")
+            throw HostError.unavailable("Interleave could not save this workspace’s delivery record.")
         }
     }
 

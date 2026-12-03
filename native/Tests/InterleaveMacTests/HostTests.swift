@@ -217,6 +217,51 @@ struct HostTests {
     }
 
     @MainActor
+    @Test func testHomebrewAppFindsCompanionWhenInstalledUnderAnotherPrefix() throws {
+        let fixture = try Harness()
+        defer { fixture.remove() }
+        let files = FileManager.default
+        let keg = fixture.directory.appendingPathComponent("Cellar/interleave/1.0.0")
+        let host = keg.appendingPathComponent("bin/interleave")
+        let app = keg.appendingPathComponent("Interleave.app")
+        let contents = app.appendingPathComponent("Contents")
+        try files.createDirectory(at: host.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: contents, withIntermediateDirectories: true)
+        try "#!/bin/sh\nexit 0\n".write(to: host, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: host.path)
+
+        let plist: [String: Any] = [
+            "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0.0", "InterleaveHomebrew": true,
+        ]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        let opt = fixture.directory.appendingPathComponent("opt")
+        try files.createSymbolicLink(at: opt, withDestinationURL: keg)
+        let bundle = try #require(Bundle(url: opt.appendingPathComponent("Interleave.app")))
+        let model = HostModel(preferences: try #require(UserDefaults(suiteName: fixture.directory.path)),
+                              environment: ["PATH": "/usr/bin:/bin"],
+                              bundle: bundle)
+        #expect(model.resolvedHostExecutable?.path == host.resolvingSymlinksInPath().path)
+
+        model.hostExecutable = URL(fileURLWithPath: "/usr/bin/true")
+        #expect(model.resolvedHostExecutable?.path == "/usr/bin/true")
+        model.hostExecutable = nil
+        let moved = fixture.directory.appendingPathComponent("Downloads/Interleave.app")
+        try files.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.copyItem(at: app, to: moved)
+        try files.copyItem(at: host.deletingLastPathComponent(),
+                           to: moved.deletingLastPathComponent().appendingPathComponent("bin"))
+        let movedBundle = try #require(Bundle(url: moved))
+        let movedModel = HostModel(preferences: try #require(UserDefaults(suiteName: moved.path)),
+                                   environment: [:], bundle: movedBundle)
+        #expect(movedModel.resolvedHostExecutable == nil)
+
+        try files.removeItem(at: host)
+        try files.createSymbolicLink(atPath: host.path, withDestinationPath: "/usr/bin/true")
+        #expect(model.resolvedHostExecutable == nil)
+    }
+
+    @MainActor
     @Test func testMissingExecutableCanBeReplaced() async throws {
         let harness = try Harness()
         defer { harness.remove() }

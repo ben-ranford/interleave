@@ -33,7 +33,7 @@
     <section class="overview" aria-labelledby="overview-title">
       <div class="heading">
         <h1 id="overview-title">Inbox</h1>
-        <button id="new-session" class="button primary" type="button"><span aria-hidden="true">+</span> New session</button>
+        <button id="new-session" class="button primary" type="button"><span aria-hidden="true">+</span> New run</button>
       </div>
       <nav class="views" aria-label="Workspace views">
         <button id="view-inbox" type="button" aria-pressed="true">Inbox <span id="inbox-count" class="count"></span></button>
@@ -49,7 +49,7 @@
         <div class="conversation">
           <section class="timeline" aria-labelledby="timeline-title">
             <div class="section-heading"><h3 id="timeline-title">Timeline</h3><span id="timeline-meta" class="muted"></span></div>
-            <div id="timeline-content" role="region" aria-label="Session transcript" tabindex="0"></div>
+            <div id="timeline-content" role="region" aria-label="Conversation transcript" tabindex="0"></div>
           </section>
           <form class="composer" id="composer">
             <div class="compose-route">
@@ -67,8 +67,8 @@
           </form>
         </div>
 
-        <aside class="inspector" aria-label="Session inspector">
-          <nav class="views inspector-views" aria-label="Session details">
+        <aside class="inspector" aria-label="Conversation inspector">
+          <nav class="views inspector-views" aria-label="Conversation details">
             <button id="show-files" type="button" aria-pressed="true">Files</button>
             <button id="show-queue" type="button" aria-pressed="false">Queue <span id="queue-count" class="count"></span></button>
             <button id="show-receipts" type="button" aria-pressed="false">Receipts</button>

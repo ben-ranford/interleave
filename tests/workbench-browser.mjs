@@ -95,11 +95,11 @@ try {
   await desktop.keyboard.press("Enter");
   await desktop.getByRole("button", { name: /Which label should/ }).waitFor();
 
-  await desktop.getByRole("button", { name: "New session" }).click();
+  await desktop.getByRole("button", { name: "New run", exact: true }).click();
   await engine.selectOption("fixture-approval");
   await prompt.fill("Inspect the proposed station change");
   await desktop.getByRole("button", { name: "Start run", exact: true }).click();
-  const approval = desktop.getByRole("button", { name: /Simulate replacing the station label/ });
+  const approval = desktop.getByRole("button", { name: /Change the station label to Juniper North/ });
   await approval.waitFor();
 
   await desktop.getByRole("button", { name: /Which label should/ }).click();
@@ -110,16 +110,16 @@ try {
   await desktop.getByText("Recorded the label: Juniper Central", { exact: true }).waitFor();
 
   await approval.click();
-  await desktop.getByRole("button", { name: "Review decision" }).click();
+  await desktop.getByRole("button", { name: "Review approval" }).click();
   const modal = desktop.getByRole("dialog");
   await modal.getByText("station.json", { exact: true }).waitFor();
   assert.match(await modal.getByText(/^[a-f0-9]{64}$/).textContent(), /^[a-f0-9]{64}$/);
   await modal.getByRole("button", { name: "Deny request" }).click();
-  await desktop.getByText(/Simulated decision: deny/).waitFor();
+  await desktop.getByText(/Demo response: deny/).waitFor();
   assert.equal(await readFile(join(project, "station.json"), "utf8"), '{"station":"Juniper","sample_count":7}\n');
 
   await desktop.getByRole("button", { name: /station\.diff/ }).click();
-  const files = desktop.getByRole("complementary", { name: "Session inspector" });
+  const files = desktop.getByRole("complementary", { name: "Conversation inspector" });
   const diff = files.getByLabel("Unified diff");
   assert.match(await diff.textContent(), /\+.*Juniper North/);
   await files.getByRole("button", { name: "Back to files" }).click();
@@ -143,7 +143,7 @@ try {
   await desktop.reload();
   await desktop.getByText("Host online", { exact: true }).waitFor();
   assert.equal(await prompt.inputValue(), "Compare with the second engine");
-  await desktop.getByRole("navigation", { name: "Session details" }).getByRole("button", { name: /^Queue/ }).click();
+  await desktop.getByRole("navigation", { name: "Conversation details" }).getByRole("button", { name: /^Queue/ }).click();
   await desktop.getByText("Summarize the seven observations", { exact: true }).waitFor();
 
   await engine.selectOption("fixture-question");
@@ -202,7 +202,7 @@ try {
   await files.getByRole("button", { name: "Back to files" }).click();
 
   await desktop.getByRole("button", { name: "Data", exact: true }).click();
-  await desktop.getByRole("button", { name: "Export selected data" }).click();
+  await desktop.getByRole("button", { name: "Export archive" }).click();
   await modal.getByLabel("Review Juniper observations").check();
   await modal.getByRole("button", { name: "Review archive" }).click();
   const editor = modal.getByLabel("Archive JSON");
@@ -255,7 +255,7 @@ try {
     }
     return fault ? route.abort("failed") : route.continue();
   });
-  await desktop.getByRole("button", { name: "New session" }).click();
+  await desktop.getByRole("button", { name: "New run", exact: true }).click();
   await engine.selectOption("fixture-question");
   await prompt.fill("Recover a committed run");
   await desktop.getByRole("button", { name: "Start run", exact: true }).click();
@@ -268,7 +268,7 @@ try {
   assert.equal(intercepted.length, 1);
 
   drop = "before";
-  await desktop.getByRole("button", { name: "New session" }).click();
+  await desktop.getByRole("button", { name: "New run", exact: true }).click();
   await engine.selectOption("fixture-question");
   await prompt.fill("Retry the exact recovered request");
   await desktop.getByRole("button", { name: "Start run", exact: true }).click();

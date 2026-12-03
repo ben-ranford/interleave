@@ -6,12 +6,12 @@ from pathlib import Path
 FIXTURE_ENGINES = (
     {
         "id": "fixture-question", "name": "Fixture · Questions", "available": True,
-        "detail": "Offline simulation · asks a question", "account": "Offline",
+        "detail": "Demo engine that asks for a station label.", "account": "Offline",
         "questions": True, "approvals": False,
     },
     {
         "id": "fixture-approval", "name": "Fixture · Approvals", "available": True,
-        "detail": "Offline simulation · proposes a file change", "account": "Offline",
+        "detail": "Demo engine that asks to change a file.", "account": "Offline",
         "questions": False, "approvals": True,
     },
 )
@@ -19,7 +19,7 @@ FIXTURE_ENGINES = (
 
 def run_fixture(engine, project, prompt, emit, cancel):
     emit("accepted", {})
-    emit("message", {"text": "Reviewing the request in the local fixture."})
+    emit("message", {"text": "Checking the station label."})
     if cancel.wait(0.08):
         return
     if engine == "fixture-question":
@@ -35,7 +35,7 @@ def run_fixture(engine, project, prompt, emit, cancel):
     else:
         decision = emit("approval", {
             "id": "fixture-approval",
-            "text": "Simulate replacing the station label with Juniper North.",
+            "text": "Change the station label to Juniper North? This is a demo.",
             "target": "station.json",
             "scope": "Simulate one edit to station.json",
         })
@@ -43,8 +43,8 @@ def run_fixture(engine, project, prompt, emit, cancel):
             return
         if decision is not None:
             emit("decision_sent", {"id": "fixture-approval"})
-            emit("message", {"text": f"Simulated decision: {decision}. The fixture leaves all files intact."})
-        emit("artifact", {"text": "Review the proposed change in station.diff."})
+            emit("message", {"text": f"Demo response: {decision}. No files changed."})
+        emit("artifact", {"text": "See the proposed change in station.diff."})
 
 
 def prepare_demo(project: Path):

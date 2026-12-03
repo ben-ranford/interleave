@@ -97,7 +97,7 @@ struct StartRunSheet: View {
                 && $0.text("account") == review.account && $0.text("model") == review.model
         } && project.rowID == review.projectID
         return VStack(alignment: .leading, spacing: 14) {
-            ScreenHeading("Review destination", subtitle: "Check where the task will be sent.")
+            ScreenHeading("Review destination", subtitle: "")
             LabeledContent("Project", value: review.projectName)
             LabeledContent("Host", value: "This Mac")
             LabeledContent("Engine", value: review.engineName)
@@ -112,7 +112,7 @@ struct StartRunSheet: View {
             }
             .frame(maxHeight: 130)
             if !unchanged {
-                Label("The destination changed. Review it again before sending.", systemImage: "exclamationmark.circle")
+                Label("The destination changed or is unavailable. Go back to review it.", systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
             }
             HStack {

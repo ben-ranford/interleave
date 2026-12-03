@@ -294,7 +294,7 @@ private struct FileEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             DetailSheetHeader(title: "Edit source", description: path)
             if let current {
-                Text("Current on-disk source").font(.headline)
+                Text("Source on disk").font(.headline)
                 DetailReviewText(text: current.text("text"), monospaced: true).frame(minHeight: 75, maxHeight: 120)
                 HStack {
                     Button("Use On-Disk Source") {
@@ -304,11 +304,11 @@ private struct FileEditor: View {
                     Button("Keep My Edits") { review(current) }
                 }
             }
-            Text("Proposed source").font(.headline)
+            Text("Your edits").font(.headline)
             TextEditor(text: $proposed)
                 .font(.system(.body, design: .monospaced))
                 .border(.quaternary)
-                .accessibilityLabel("Proposed source")
+                .accessibilityLabel("Your edits")
             if !notice.isEmpty { Text(notice).font(.callout).foregroundStyle(.secondary) }
             if !failure.isEmpty { DetailError(message: failure) }
             HStack {
@@ -342,7 +342,7 @@ private struct FileEditor: View {
                 notice = ""
                 current = latest
             } else {
-                notice = "The on-disk revision still matches the source you reviewed."
+                notice = "The file on disk has not changed."
             }
         } catch {
             failure = error.localizedDescription

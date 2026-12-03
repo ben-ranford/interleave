@@ -2,7 +2,7 @@
 
 ## Local checks
 
-Run from the source directory:
+Run these checks from the source directory.
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -10,7 +10,7 @@ python3 -m compileall -q interleave tests
 node --check interleave/static/app.js
 ```
 
-The Python suite uses temporary projects, protocol fixtures, and loopback HTTP. No provider credentials are required. Windows CI runs only the provider protocol contract suite. Interleave desktop operation is scoped to macOS and Linux.
+The Python suite uses temporary projects, protocol fixtures, and loopback HTTP. Run the Mac tests with `swift test --package-path native --disable-xctest --enable-swift-testing` using Swift 6 or later. The tests use the offline demo and do not need provider credentials. Windows CI checks the provider protocol.
 
 The optional browser test uses Node.js, Playwright, and Chromium. With Playwright available, run `node tests/workbench-browser.mjs`. Set `PLAYWRIGHT_MODULE` to the absolute path of an external Playwright package entry point if it is outside this checkout. Set `CHROMIUM_PATH` to use an installed Chromium binary.
 
@@ -36,7 +36,7 @@ shasum -a 256 dist/*.tar.gz dist/*.whl > dist/SHA256SUMS
 shasum -a 256 -c dist/SHA256SUMS
 ```
 
-Inspect the source archive and wheel. Both must contain `LICENSE`, `NOTICE`, Python source, the Swift PDF helper, and the three static workbench files. Check that the source archive also contains the tests and documentation. Check both archives for secrets, database files, private links, and local paths. Install the wheel in a fresh virtual environment and run `interleave --demo` from outside the checkout.
+Check that both archives contain `LICENSE`, `NOTICE`, the Python host, the Swift PDF helper, and the browser files. The source archive should also contain the Swift package, Mac build script, tests, and documentation. Check both archives for credentials, database files, private links, and local paths. Install the wheel in a fresh virtual environment and start the demo outside the checkout.
 
 To generate an SPDX JSON software bill of materials, install the candidate wheel into an empty target and scan that target with Syft. This inventories the distributed Python package. It excludes the operator's external tools and environment.
 
@@ -51,10 +51,14 @@ Record which engine operations passed offline fixtures and which passed live pro
 
 ## Verify the Homebrew release
 
-The tap formula builds from the versioned GitHub source archive. Its SHA-256 must match a fresh download of the published tag. The formula stages a checksum-pinned setuptools wheel for the build and installs the Interleave wheel into a separate runtime environment.
+The tap formula builds from the tagged GitHub source archive. Compare its SHA-256 with a fresh download. The formula uses a checksum-pinned setuptools wheel during the build and installs the host in a separate Python environment. On Mac it also builds Interleave.app and installs it alongside the host. The bundle version comes from `interleave/__init__.py`.
+
+The Mac app installed from source is signed locally. GitHub provides the buildable source and the Python wheel.
 
 ```sh
 brew install --build-from-source ben-ranford/tap/interleave
 brew test ben-ranford/tap/interleave
 interleave --version
 ```
+
+On Mac, run `interleave-mac --demo` and check that the app opens with the installed host. Test an upgrade using a separate state directory with a conversation and receipts from the previous release.

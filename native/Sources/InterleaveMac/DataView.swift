@@ -35,7 +35,7 @@ struct DataView: View {
             VStack(alignment: .leading, spacing: 20) {
                 ScreenHeading("Data", subtitle: "Export selected conversations and files, or open a read-only archive.")
                 HStack {
-                    Button("Export Selected Data…", systemImage: "square.and.arrow.up") { sheet = .export }
+                    Button("Export Archive…", systemImage: "square.and.arrow.up") { sheet = .export }
                         .buttonStyle(.borderedProminent)
                         .disabled(!host.detailReady || records.isEmpty)
                     Button("Import Archive…", systemImage: "square.and.arrow.down") { chooseArchive() }
@@ -70,7 +70,7 @@ struct DataView: View {
         .alert(item: $deletion) { item in
             Alert(
                 title: Text("Delete conversation?"),
-                message: Text("Delete “\(item.title)” and its local conversation records. Existing archive copies stay on disk."),
+                message: Text("Delete the local history for “\(item.title)”? Saved archives stay on disk."),
                 primaryButton: .destructive(Text("Delete Conversation")) { delete(item) },
                 secondaryButton: .cancel()
             )
@@ -187,7 +187,7 @@ private struct ArchiveImportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             DetailSheetHeader(title: "Import read-only history", description: item.name)
-            Text("The archive adds conversation history and files. It grants no permissions and starts no runs.")
+            Text("Read-only history. Importing leaves runs and permissions untouched.")
             List(Array(item.body.rows("conversations").enumerated()), id: \.offset) { item in
                 Label(item.element.text("title"), systemImage: "bubble.left")
             }
@@ -240,7 +240,7 @@ private struct ArchiveExportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let preview {
-                DetailSheetHeader(title: "Review and redact archive", description: "Interleave replaces recognized credentials and local paths. Review the JSON for other private material before saving.")
+                DetailSheetHeader(title: "Review and redact archive", description: "Interleave masks recognized credentials and paths. Check the JSON for other private text before saving.")
                 TextEditor(text: Binding(get: { self.preview ?? preview }, set: { self.preview = $0 }))
                     .font(.system(.callout, design: .monospaced))
                     .border(.quaternary)
@@ -259,7 +259,7 @@ private struct ArchiveExportView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         SectionLabel("Files")
                         if eligibleFiles.isEmpty {
-                            Text("Select a conversation to see its eligible files.")
+                            Text("Select a conversation to see which files you can include.")
                                 .font(.callout).foregroundStyle(.secondary)
                             Spacer()
                         } else {

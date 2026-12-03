@@ -99,7 +99,7 @@ def capabilities():
         claude_ready = bool(os.environ.get("ANTHROPIC_API_KEY") or _anthropic_helper())
     claude_available = bool(shutil.which("claude")) and claude_ready
     codex_detail = (
-        "Send text via the installed Codex CLI. For structured questions, configure a dedicated Codex profile."
+        "Send text through the Codex CLI. Set up a dedicated Codex profile to receive questions."
         if profile == "cli" else
         "Send text and reply to structured questions. Provider writes are disabled."
     )
@@ -118,7 +118,7 @@ def capabilities():
             "name": "Claude Code",
             "available": claude_available,
             "detail": (
-                "Send text via the API key profile. Interactive requests and provider writes are disabled."
+                "Send text through Claude Code. This profile disables interactive requests and writes."
                 if claude_available else
                 "Install Claude Code and configure an API key, helper or trusted host settings file."
             ),
@@ -137,7 +137,7 @@ def _grok_capability():
         "name": "Grok",
         "available": available,
         "detail": (
-            "Send supplied text to xAI over HTTPS. Tools are disabled."
+            "Send text to xAI over HTTPS. Tools are disabled."
             if available else "Set XAI_API_KEY and select a valid Grok model on the host."
         ),
         "account": "xAI API",
@@ -191,7 +191,7 @@ def _antigravity_detail(python):
     if status == "unsupported":
         return f"The selected Python has an unsupported Antigravity SDK. Install version {SDK_VERSION} and restart Interleave."
     if status != "supported":
-        return "Interleave could not check the selected Antigravity Python environment. Check the executable and restart."
+        return "Interleave could not check the selected Python environment for Antigravity. Check the executable and restart."
     return None
 
 
@@ -201,7 +201,7 @@ def _antigravity_capability():
         "id": "antigravity",
         "name": "Antigravity",
         "available": detail is None,
-        "detail": detail or f"Send supplied text through the Google Antigravity SDK {SDK_VERSION}. Tools are disabled.",
+        "detail": detail or f"Send text through the Google Antigravity SDK {SDK_VERSION}. Tools are disabled.",
         "account": "Google Gemini API",
         "model": ANTIGRAVITY_MODEL,
     }
@@ -268,7 +268,7 @@ class _JsonLines:
                 raise RuntimeError("The engine disconnected before returning a result.")
             self.buffer.extend(chunk)
             if len(self.buffer) > MAX_FRAME:
-                raise RuntimeError("The engine returned a message larger than the allowed limit.")
+                raise RuntimeError("The engine returned a message that exceeded the size limit.")
             newline = self.buffer.find(b"\n")
         raw = self.buffer[:newline]
         del self.buffer[:newline + 1]
@@ -313,7 +313,7 @@ def _provider(command, cwd, env, cancel):
             start_new_session=True,
         )
     except OSError as error:
-        raise RuntimeError("The provider executable could not be started.") from error
+        raise RuntimeError("Interleave could not start the provider executable.") from error
     stream = None
     try:
         stream = _JsonLines(process, cancel, time.monotonic() + MAX_SECONDS)

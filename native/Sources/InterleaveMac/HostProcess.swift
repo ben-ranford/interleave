@@ -119,7 +119,7 @@ final class HostProcess {
             let diagnostic = String(decoding: startupError, as: UTF8.self)
             let message = diagnostic.contains("already owns this database")
                 ? "This workspace is already open in another Interleave host. Close that host and reconnect."
-                : "The local host stopped before opening the workspace. Check the folder and host. If this workspace is already open, close the other host and reconnect."
+                : "The local host stopped before it opened the workspace. If the workspace is open in another host, close it and reconnect."
             reportLaunch(.failure(HostError.unavailable(message)))
         }
         startupError.removeAll()

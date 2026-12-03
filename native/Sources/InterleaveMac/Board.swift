@@ -40,11 +40,11 @@ struct BoardView: View {
         let groups = status.map { [$0] } ?? BoardLane.allCases
         let grouped = groups.map { ($0, boardActivities(in: $0, snapshot: host.snapshot, engine: engine)) }
         return VStack(alignment: .leading, spacing: 17) {
-            ScreenHeading("Board", subtitle: "Monitor runs, follow-ups, and work that needs review.")
+            ScreenHeading("Board", subtitle: "")
             filters
             if grouped.allSatisfy({ $0.1.isEmpty }) {
                 ContentUnavailableView {
-                    Label("No matching activity", systemImage: "rectangle.split.2x2")
+                    Label("No matching runs or follow-ups", systemImage: "rectangle.split.2x2")
                 } description: {
                     Text("Start a run or change the Board filters.")
                 } actions: {
@@ -203,7 +203,7 @@ struct HerdrCard: View {
             } else if phase == "unavailable" {
                 Text(online && !observed.text("detail").isEmpty
                      ? observed.text("detail")
-                     : "The workbench cannot verify current terminal status.")
+                     : "Interleave could not verify this terminal’s status.")
                     .foregroundStyle(.secondary)
             }
         }

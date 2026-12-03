@@ -125,7 +125,7 @@ struct WorkbenchView: View {
                 title: Text(confirmation.isStop ? "Stop this run?" : "Reconcile this run?"),
                 message: Text(confirmation.isStop
                               ? "Interleave will ask the selected engine to stop."
-                              : "Check the provider’s result first. This records your review without sending the task again."),
+                              : "Check the outcome with the provider first. Interleave will record your review. It won’t resend the task."),
                 primaryButton: confirmation.isStop
                     ? .destructive(Text("Stop Run")) { sendRunCommand(confirmation) }
                     : .default(Text("Confirm Reconciliation")) { sendRunCommand(confirmation) },
@@ -279,7 +279,7 @@ struct WorkbenchView: View {
                 Divider()
                 SectionLabel("Files")
                 if files.isEmpty {
-                    Text("No files in this session.").font(.callout).foregroundStyle(.secondary)
+                    Text("No files in this conversation.").font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(Array(files.prefix(4)), id: \.pathForDetail) { file in
                     Button {
@@ -382,7 +382,7 @@ private struct ReceiptView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            DetailSheetHeader(title: "Receipts", description: "Recorded dispatch, delivery, and decision events for this conversation.")
+            DetailSheetHeader(title: "Receipts", description: "")
             if rows.isEmpty {
                 ContentUnavailableView("No receipts yet", systemImage: "doc.text")
             } else {
