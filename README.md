@@ -15,7 +15,14 @@ On macOS 14 or later, Homebrew compiles Interleave with Xcode or the Command Lin
 - On Mac, open **Interleave** from Applications or run `interleave-mac`.
 - For the browser workbench, run `interleave --demo` on Mac or Linux. The Python wheel from GitHub Releases also installs the host and browser workbench on Python 3.11 or later.
 
-If you installed version 1.0.0 or earlier and Homebrew reports that the `interleave` command is already linked, quit Interleave, run `brew unlink --formula interleave`, then repeat the install command. Your conversations and receipts are stored separately.
+If you are replacing the 1.0.0 formula, quit Interleave. If the app opens from Applications but `interleave --version` still shows the old version, switch the command links:
+
+```sh
+brew unlink --formula interleave
+brew link --cask ben-ranford/tap/interleave
+```
+
+Your conversations and receipts are stored separately.
 
 ## Try the demo
 
