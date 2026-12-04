@@ -118,6 +118,7 @@ private struct AppShell: View {
     let navigate: (Destination) -> Void
     @State private var projectCandidate: ProjectCandidate?
     @State private var startRequested = false
+    @State private var boardPresentation = BoardPresentation()
     @State private var query = ""
     @State private var columns: NavigationSplitViewVisibility = .automatic
 
@@ -261,6 +262,7 @@ private struct AppShell: View {
         .onChange(of: project.text("id")) { _, _ in
             selection = nil
             inboxSelection = nil
+            boardPresentation = BoardPresentation()
             query = ""
             startRequested = false
         }
@@ -291,14 +293,15 @@ private struct AppShell: View {
                     startRequested = true
                 }
             case .board:
-                BoardView(openConversation: showConversation, chooseProject: chooseProject) {
+                BoardView(presentation: $boardPresentation, openConversation: showConversation, chooseProject: chooseProject) {
                     startRequested = true
                 }
             case .workbench:
                 if let current = selection ?? conversations.first.map({
                     SessionSelection(conversationID: $0.text("id"), runID: nil)
                 }) {
-                    WorkbenchView(conversationID: current.conversationID, runID: current.runID) {
+                    WorkbenchView(conversationID: current.conversationID, runID: current.runID) { requestID in
+                        inboxSelection = requestID
                         navigate(.inbox)
                     }
                     .id(current)

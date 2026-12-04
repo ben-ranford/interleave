@@ -34,19 +34,32 @@ struct DetailError: View {
 struct DetailCardStyle: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
+    var background: Color?
+    var outline: Color?
+    var padding: CGFloat
+
     func body(content: Content) -> some View {
-        content.padding(14)
+        content.padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background, in: .rect(cornerRadius: 9))
+            .background {
+                if let background {
+                    RoundedRectangle(cornerRadius: 9).fill(background)
+                } else {
+                    RoundedRectangle(cornerRadius: 9).fill(.background)
+                }
+            }
             .overlay {
                 RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(scheme == .light ? Color(red: 0.86, green: 0.88, blue: 0.93) : .secondary.opacity(0.28))
+                    .strokeBorder(outline ?? (scheme == .light
+                        ? Color(red: 0.86, green: 0.88, blue: 0.93) : .secondary.opacity(0.28)))
             }
     }
 }
 
 extension View {
-    func detailCard() -> some View { modifier(DetailCardStyle()) }
+    func detailCard(background: Color? = nil, outline: Color? = nil, padding: CGFloat = 14) -> some View {
+        modifier(DetailCardStyle(background: background, outline: outline, padding: padding))
+    }
 }
 
 struct DetailSheetHeader: View {

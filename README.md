@@ -1,6 +1,6 @@
 # Interleave
 
-Interleave is a local workbench for agent runs. Answer questions and review approvals in the Inbox. Use the Board to check run status, then open a run to see its conversation, files, and follow-ups.
+Interleave is a local workbench for agent runs. Answer questions and review approvals in the Inbox. Use the Board to scan runs by status, then open a card to see its conversation, files, and follow-ups.
 
 ## Install
 
@@ -40,11 +40,13 @@ Use `interleave --demo --no-browser` to print the browser launch URL. Press Ctrl
 1. Choose **Open Project…** in the Mac app, or run `interleave --project /path/to/project` for the browser workbench.
 2. Set up Codex, Claude Code, Grok, or Google Antigravity. Check its status under **Settings → Coding harnesses** on Mac or under the **Engine** picker in the browser. [Engine setup](docs/operations.md#choose-an-engine)
 3. Choose **New Run…**, select the engine, and enter your task. On Mac, use **Review Destination** to check the account and model before you send it. In the browser, check them next to the **Engine** picker.
-4. Open a run from **Board** to read its conversation, stop it, or queue a follow-up. Answer questions and review approvals in **Inbox**.
+4. Select a card on **Board**. On Mac, choose **Open in Workbench** for a run or **Open Queue** for a follow-up. Answer questions and review approvals in **Inbox**.
+
+To pick up a review later, reopen the same project and check **Inbox**. See [Return to a request](docs/operations.md#return-to-a-request) for pending, settled, and expired requests.
 
 ## Work in a Herdr terminal
 
-If you already use Herdr Core, open the project and choose **Board → Connect Herdr** to find its terminals. Use **New Terminal** to start a shell in the project, or attach to a terminal already on the list. Run your harness from the attached terminal. [Herdr setup and session controls](docs/operations.md#manage-herdr-terminals)
+If you already use Herdr Core, open the project. On Mac, choose **Board → Show Sessions → Connect Herdr**. In the browser, expand **Herdr sessions** on the **Board** and choose **Connect Herdr…**. Start a new project terminal or attach to an existing one, then run your harness there. [Herdr setup and session controls](docs/operations.md#manage-herdr-terminals)
 
 ## Build from source
 

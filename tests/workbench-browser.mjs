@@ -54,6 +54,138 @@ function samplePDF() {
   return pdf;
 }
 
+function contrast(foreground, background) {
+  const luminance = (rgb) => {
+    const channels = rgb.match(/\d+/g).map((value) => {
+      const level = Number(value) / 255;
+      return level <= 0.04045 ? level / 12.92 : ((level + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const values = [luminance(foreground), luminance(background)];
+  return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
+}
+
+function mixedBoardState(snapshot) {
+  const states = ["starting", "running", "awaiting_input", "interrupted", "failed", "cancelled", "succeeded", "reconciled", "imported"];
+  const runs = Array.from({ length: 45 }, (_, index) => ({
+    id: "board-run-" + index, conversation_id: "board-conversation-" + Math.floor(index / 2),
+    engine: index === 0 ? "fixture-approval" : "fixture-question",
+    status: states[index % states.length], created: 1760000000 + index,
+  }));
+  const conversations = Array.from({ length: 23 }, (_, index) => ({
+    id: "board-conversation-" + index, engine: "fixture-question", title: "Demo conversation " + index,
+  }));
+  const queue = Array.from({ length: 5 }, (_, index) => ({
+    id: "board-follow-up-" + index, conversation_id: "board-conversation-" + index,
+    text: "Demo follow-up " + index, position: 1, status: index < 3 ? "queued" : "uncertain",
+    ...(index === 0 ? { run_id: "board-run-0" } : {}),
+  }));
+  return { ...snapshot, conversations, runs, queue, requests: [], receipts: [], events: [] };
+}
+
+async function verifyBoard(browser, url, liveSnapshot) {
+  const wide = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const compact = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const emptyState = { ...liveSnapshot, conversations: [], runs: [], queue: [], requests: [], receipts: [], events: [] };
+  let snapshot = emptyState;
+  const commands = [];
+  try {
+    for (const page of [wide, compact]) {
+      await page.route("**/api/state", (route) => route.fulfill({ json: snapshot }));
+      await page.route("**/api/command", (route) => {
+        commands.push(route.request().postDataJSON());
+        return route.abort();
+      });
+      await page.goto(url);
+      await page.getByText("Host online", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Board", exact: true }).click();
+      const board = page.getByRole("region", { name: "Board columns" });
+      assert.deepEqual(await board.locator("h3").allTextContents(), [
+        "Running0", "Needs input0", "Queued0", "Review or recover0", "Finished0",
+      ]);
+    }
+    snapshot = mixedBoardState(liveSnapshot);
+    const wideBoard = wide.getByRole("region", { name: "Board columns" });
+    const narrowBoard = compact.getByRole("region", { name: "Board columns" });
+    for (const board of [wideBoard, narrowBoard]) {
+      await board.locator(".board-cards button").first().waitFor();
+      assert.deepEqual(await board.locator("h3").allTextContents(), [
+        "Running10", "Needs input5", "Queued3", "Review or recover17", "Finished15",
+      ]);
+      assert.equal(await board.locator('.board-cards button[data-focus^="board-board-run-"]').getByText("Demo conversation 0", { exact: true }).count(), 2);
+      assert.equal(await board.locator("#board-lane-other").getByText("Failed", { exact: true }).count(), 5);
+      assert.equal(await board.locator("#board-lane-other").getByText("Cancelled", { exact: true }).count(), 5);
+      assert.equal(await board.locator("#board-lane-other").getByText("Needs reconciliation", { exact: true }).count(), 2);
+    }
+    assert.equal(await wideBoard.evaluate((board) => board.scrollWidth === board.clientWidth), true);
+    const bounds = await wideBoard.locator("h3").evaluateAll((headings) => headings.map((item) => item.getBoundingClientRect().top));
+    assert.equal(new Set(bounds).size, 1);
+
+    const finishedCards = wideBoard.locator("#board-lane-done .board-cards");
+    await finishedCards.evaluate((lane) => { lane.scrollTop = 400; });
+    const finishedScroll = await finishedCards.evaluate((lane) => lane.scrollTop);
+    assert(finishedScroll > 0);
+    await wide.getByLabel("Board engine").selectOption("fixture-approval");
+    assert.equal(await finishedCards.evaluate((lane) => lane.scrollTop), 0);
+    await wide.getByLabel("Board engine").selectOption("");
+    assert.equal(await finishedCards.evaluate((lane) => lane.scrollTop), finishedScroll);
+    await wide.getByLabel("Board engine").selectOption("fixture-approval");
+    assert.deepEqual(await wideBoard.locator("h3").allTextContents(), [
+      "Running1", "Needs input0", "Queued1", "Review or recover0", "Finished0",
+    ]);
+    await wide.getByLabel("Board status").selectOption("waiting");
+    await wide.getByText("No activity matches these filters.").waitFor();
+    await wide.getByRole("button", { name: "Clear filters" }).click();
+    assert.equal(await wide.getByLabel("Board engine").inputValue(), "");
+    assert.equal(await wideBoard.locator("h3").count(), 5);
+
+    const queued = wideBoard.getByRole("button", { name: /Demo follow-up 0/ });
+    await queued.click();
+    assert.equal(await wide.evaluate(() => document.activeElement.id), "follow-up-board-follow-up-0");
+    assert.equal(await queued.getAttribute("aria-current"), "true");
+    assert.equal(snapshot.queue[0].status, "queued");
+    await wide.getByRole("button", { name: "Back to board" }).click();
+    assert.equal(await queued.evaluate((item) => item === document.activeElement), true);
+    const moving = wideBoard.locator('[data-focus="board-board-run-0"]');
+    await moving.click();
+    assert.equal(await moving.getAttribute("aria-current"), "true");
+
+    assert.equal(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await narrowBoard.focus();
+    for (let index = 0; index < 50; index++) await compact.keyboard.press("Tab");
+    const lastLane = narrowBoard.locator("#board-lane-done");
+    assert.equal(await lastLane.evaluate((lane) => lane.contains(document.activeElement)), true);
+    assert.equal(await narrowBoard.evaluate((board) => board.scrollLeft > 0), true);
+    assert.equal(await narrowBoard.evaluate((board) => {
+      const active = document.activeElement.getBoundingClientRect();
+      const viewport = board.getBoundingClientRect();
+      return active.left >= viewport.left && active.right <= viewport.right;
+    }), true);
+    const selected = await compact.evaluate(() => document.activeElement.dataset.focus);
+    await compact.keyboard.press("Enter");
+    assert.equal(await compact.evaluate(() => document.activeElement.id), "timeline-run-" + selected.slice(6));
+    await compact.getByRole("button", { name: "Back to board" }).click();
+    const position = await narrowBoard.evaluate((board) => board.scrollLeft);
+    snapshot = { ...snapshot, runs: snapshot.runs.map((run) =>
+      run.id === "board-run-0" ? { ...run, status: "awaiting_input" } : run) };
+    await narrowBoard.locator("#board-title-waiting .count").getByText("6", { exact: true }).waitFor();
+    assert.equal(await narrowBoard.evaluate((board) => board.scrollLeft), position);
+    assert.equal(await compact.evaluate(() => document.activeElement.dataset.focus), selected);
+    assert.equal(await narrowBoard.locator("#board-lane-active").getByText("Starting", { exact: true }).count(), 4);
+    await wideBoard.locator('#board-lane-waiting [data-focus="board-board-run-0"][aria-current="true"]').waitFor();
+    assert.deepEqual(commands, []);
+    if (process.env.WORKBENCH_SCREENSHOTS) {
+      await wide.screenshot({ path: join(process.env.WORKBENCH_SCREENSHOTS, "board-wide.png") });
+      await compact.evaluate(() => window.scrollTo(0, 0));
+      await compact.screenshot({ path: join(process.env.WORKBENCH_SCREENSHOTS, "board-compact.png") });
+    }
+  } finally {
+    await wide.close();
+    await compact.close();
+  }
+}
+
 const host = launchHost();
 let browser;
 try {
@@ -80,6 +212,7 @@ try {
   desktop.on("pageerror", (error) => errors.push(error.message));
   await desktop.goto(url);
   await desktop.getByText("Host online", { exact: true }).waitFor();
+  await verifyBoard(browser, url, await queryState());
   assert.equal(new URL(desktop.url()).hash, "");
   await desktop.getByRole("link", { name: "Skip to workbench" }).focus();
   await desktop.keyboard.press("Enter");
@@ -108,14 +241,63 @@ try {
   await desktop.getByLabel("Your reply").fill("Juniper Central");
   await desktop.getByRole("button", { name: "Send reply" }).click();
   await desktop.getByText("Recorded the label: Juniper Central", { exact: true }).waitFor();
+  const conversationTimeline = desktop.getByRole("region", { name: "Conversation transcript" });
+  for (const colorScheme of ["light", "dark"]) {
+    await desktop.emulateMedia({ colorScheme });
+    const colors = await Promise.all(["user", "harness", "host"].map(async (role) => {
+      const turn = conversationTimeline.locator(".timeline-entry.turn-" + role).first();
+      const expected = { user: "You", harness: "Fixture · Questions", host: "Host" };
+      assert.equal(await turn.locator("h4").textContent(), expected[role]);
+      const { background, text } = await turn.evaluate((item) => ({
+        background: getComputedStyle(item).backgroundColor,
+        text: [...item.querySelectorAll("h4, pre, .muted")].map((child) => getComputedStyle(child).color),
+      }));
+      assert(text.every((color) => contrast(color, background) >= 4.5), colorScheme + " " + role + " contrast");
+      return background;
+    }));
+    assert.equal(new Set(colors).size, 3);
+    if (process.env.WORKBENCH_SCREENSHOTS) {
+      await conversationTimeline.evaluate((item) => { item.scrollTop = 0; });
+      await desktop.screenshot({ path: join(process.env.WORKBENCH_SCREENSHOTS, "turns-" + colorScheme + ".png") });
+    }
+  }
+  await desktop.emulateMedia({ colorScheme: "light" });
 
   await approval.click();
   await desktop.getByRole("button", { name: "Review approval" }).click();
   const modal = desktop.getByRole("dialog");
   await modal.getByText("station.json", { exact: true }).waitFor();
   assert.match(await modal.getByText(/^[a-f0-9]{64}$/).textContent(), /^[a-f0-9]{64}$/);
-  await modal.getByRole("button", { name: "Deny request" }).click();
+  const otherClient = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await otherClient.goto(url);
+    await otherClient.getByRole("button", { name: /Change the station label to Juniper North/ }).click();
+    await otherClient.getByRole("button", { name: "Review approval" }).click();
+    await otherClient.getByRole("dialog").getByRole("button", { name: "Deny request" }).click();
+    await otherClient.getByText(/Demo response: deny/).waitFor();
+  } finally {
+    await otherClient.close();
+  }
+  await modal.getByRole("button", { name: "Return to request" }).waitFor();
+  assert.equal(await modal.getByRole("button", { name: "Deny request" }).isDisabled(), true);
+  assert.equal(await modal.getByRole("button", { name: "Approve once" }).isDisabled(), true);
+  await modal.getByRole("button", { name: "Return to request" }).click();
   await desktop.getByText(/Demo response: deny/).waitFor();
+  const afterDecision = await queryState();
+  const settled = afterDecision.requests.find((request) => request.kind === "approval");
+  const settledCard = desktop.locator("#request-" + settled.id);
+  assert.equal(await settledCard.evaluate((item) => item === document.activeElement), true);
+  assert.equal(await settledCard.getByText("Decision receipts", { exact: true }).count(), 1);
+  assert.equal(await settledCard.getByRole("listitem").count(),
+    afterDecision.receipts.filter((receipt) => receipt.kind === "decision" && receipt.request_id === settled.id && receipt.run_id === settled.run_id).length);
+  assert.equal(afterDecision.receipts.filter((receipt) => receipt.kind === "decision" && receipt.request_id === settled.id && receipt.status === "accepted").length, 1);
+  await settledCard.getByRole("button", { name: "Open target in working copy" }).click();
+  await desktop.getByRole("heading", { name: "station.json", exact: true }).waitFor();
+  await desktop.getByText("Project working copy", { exact: true }).waitFor();
+  await desktop.getByRole("button", { name: "Back to files" }).click();
+  await desktop.getByRole("button", { name: "Delete conversation", exact: true }).click();
+  await modal.getByText(/Project files, provider records, backups and exported archives remain/).waitFor();
+  await modal.getByRole("button", { name: "Cancel" }).click();
   assert.equal(await readFile(join(project, "station.json"), "utf8"), '{"station":"Juniper","sample_count":7}\n');
 
   await desktop.getByRole("button", { name: /station\.diff/ }).click();
@@ -204,6 +386,7 @@ try {
   await desktop.getByRole("button", { name: "Data", exact: true }).click();
   await desktop.getByRole("button", { name: "Export archive" }).click();
   await modal.getByLabel("Review Juniper observations").check();
+  await modal.getByLabel("station.json", { exact: true }).check();
   await modal.getByRole("button", { name: "Review archive" }).click();
   const editor = modal.getByLabel("Archive JSON");
   const exported = await editor.inputValue();
@@ -225,6 +408,20 @@ try {
   });
   await modal.getByRole("button", { name: "Import archive" }).click();
   await desktop.getByText(/Archive imported/).waitFor();
+  await desktop.getByRole("button", { name: "Board", exact: true }).click();
+  await desktop.getByLabel("Board engine").selectOption("");
+  await desktop.getByLabel("Board status").selectOption("done");
+  await desktop.getByRole("button", { name: /^Revue Junipér/ }).click();
+  await files.getByRole("heading", { name: "Imported conversation files" }).waitFor();
+  await files.getByRole("button", { name: /Imported.*station\.json/ }).click();
+  await files.getByText("Imported conversation file", { exact: true }).waitFor();
+  assert.equal(await files.getByRole("button", { name: "Edit source" }).count(), 0);
+  await files.getByRole("button", { name: "Back to files" }).click();
+  await files.getByRole("button", { name: "station.json TEXT", exact: true }).click();
+  await files.locator("#artifact-title").getByText("station.json", { exact: true }).waitFor();
+  await files.getByText("Project working copy", { exact: true }).waitFor();
+  assert.equal(await files.getByRole("button", { name: "Edit source" }).count(), 1);
+  await files.getByRole("button", { name: "Back to files" }).click();
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   mobile.on("pageerror", (error) => errors.push(error.message));
@@ -234,7 +431,17 @@ try {
   await mobile.getByRole("button", { name: "Reply", exact: true }).click();
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.equal(await mobile.getByRole("dialog").getByLabel("Your reply").evaluate((item) => item === document.activeElement), true);
-  await mobile.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  const pending = (await queryState()).requests.find((request) => request.status === "pending");
+  const beforeExpiry = (await queryState()).receipts.length;
+  await mobile.clock.setFixedTime(new Date((pending.expires + 1) * 1000));
+  const mobileDialog = mobile.getByRole("dialog");
+  await mobileDialog.getByText("Request status: Expired.", { exact: true }).waitFor();
+  assert.equal(await mobileDialog.getByRole("button", { name: "Send reply" }).isDisabled(), true);
+  await mobileDialog.getByRole("button", { name: "Return to request" }).click();
+  const expired = mobile.locator("#request-" + pending.id);
+  await expired.getByText("Expired", { exact: true }).waitFor();
+  assert.equal(await expired.evaluate((item) => item === document.activeElement), true);
+  assert.equal((await queryState()).receipts.length, beforeExpiry);
   if (process.env.WORKBENCH_SCREENSHOTS) {
     await desktop.getByRole("button", { name: /^Inbox/ }).click();
     await desktop.getByRole("button", { name: /Which label should/ }).click();

@@ -494,7 +494,9 @@ with patch("interleave.host.run_fixture", provider), Workbench(
         with self.assertRaises(CommandError) as error:
             self.command("answer", **self.exact(question), text="Late")
         self.assertEqual(error.exception.status, 409)
-        self.wait_for(lambda state: state["requests"][0]["status"] == "expired")
+        reopened = self.wait_for(lambda state: state["requests"][0]["status"] == "expired")
+        self.assertEqual(self.exact(reopened["requests"][0]), self.exact(question))
+        self.assertFalse(any(r["request_id"] == question["id"] for r in reopened["receipts"]))
         second = self.begin("fixture-approval")
         approval = self.request(second)
         self.command("stop", run_id=second["run_id"])
@@ -502,6 +504,7 @@ with patch("interleave.host.run_fixture", provider), Workbench(
         self.assertEqual(state["requests"][-1]["status"], "withdrawn")
         with self.assertRaises(CommandError):
             self.command("decide", **self.exact(approval), decision="deny")
+        self.assertFalse(any(r["request_id"] == approval["id"] for r in self.workbench.state()["receipts"]))
 
     def test_terminal_outcome_survives_waiting_callback_wake_after_cancel(self):
         called = threading.Event()
