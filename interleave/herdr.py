@@ -259,6 +259,23 @@ class HerdrSessions(HerdrProject):
             raise ValueError("Herdr did not return a valid machine list.")
         return terminals, machines
 
+    def _attach_command(self, terminal):
+        return f"env HC_SOCKET={shlex.quote(str(self.endpoint))} hc attach {terminal}"
+
+    def _verify_live(self, connection, request_id, terminal, created):
+        if not _TERMINAL.fullmatch(terminal):
+            raise ValueError("Select a local Herdr terminal.")
+        current = self._request(connection, request_id, "terminal.get", {"terminal": terminal})
+        if _terminal_identity(current) != (terminal, created, "live") or not self._in_scope(current):
+            raise ValueError("The terminal changed. Refresh the session list.")
+        self._check_project()
+
+    def attachment(self, terminal, created):
+        with self._connect() as connection:
+            self._check_core(connection)
+            self._verify_live(connection, 2, terminal, created)
+        return {"socket": str(self.endpoint), "terminal": terminal, "attach_command": self._attach_command(terminal)}
+
     def snapshot(self):
         snapshot = {"state": "unavailable", "connection_id": self.connection_id, "sessions": []}
         try:
@@ -279,7 +296,7 @@ class HerdrSessions(HerdrProject):
                 if isinstance(name, str) and _NAME.fullmatch(name):
                     view["name"] = name
                 if phase == "live":
-                    view["attach_command"] = f"env HC_SOCKET={shlex.quote(str(self.endpoint))} hc attach {address}"
+                    view["attach_command"] = self._attach_command(address)
                 sessions.append(view)
             if not sessions and terminals:
                 snapshot["detail"] = "Herdr reports no terminals with a verified working directory in this project."
@@ -297,8 +314,6 @@ class HerdrSessions(HerdrProject):
                 method = "terminal.run"
                 params = {"cwd": str(self.project), "no_parent": True}
             else:
-                if not _TERMINAL.fullmatch(terminal):
-                    raise ValueError("Select a local Herdr terminal.")
                 params = {"terminal": terminal}
                 live, machines = self._list(connection, 2, include_finished=False)
                 # Herdr can end remote dependents when a local terminal exits,
@@ -311,9 +326,7 @@ class HerdrSessions(HerdrProject):
                     for item in live
                 ):
                     raise ValueError("This terminal has dependent Herdr terminals. Manage it directly in Herdr.")
-                current = self._request(connection, 3, "terminal.get", params)
-                if _terminal_identity(current) != (terminal, created, "live") or not self._in_scope(current):
-                    raise ValueError("The terminal changed. Refresh the list before stopping it.")
+                self._verify_live(connection, 3, terminal, created)
                 method = "terminal.kill"
             self._check_project()
             uncertain = reserve()

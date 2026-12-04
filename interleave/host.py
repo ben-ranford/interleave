@@ -117,6 +117,7 @@ class Workbench:
             "operation_status": self._operation_status,
             "herdr_connect": self._herdr_connect,
             "herdr_disconnect": self._herdr_disconnect,
+            "herdr_attachment": self._herdr_attachment,
         }
 
     def __enter__(self):
@@ -256,7 +257,7 @@ class Workbench:
         if action == "artifact_read":
             result, _, _ = handler(body)
             return result
-        if action in ("handoff_preview", "export", "operation_status"):
+        if action in ("handoff_preview", "export", "operation_status", "herdr_attachment"):
             with self.condition:
                 result, _, _ = handler(body)
                 return result
@@ -305,6 +306,18 @@ class Workbench:
         self._herdr_connection(body)
         self.herdr_sessions = None
         return {"state": "disconnected"}, None, None
+
+    def _herdr_attachment(self, body):
+        connection = self._herdr_connection(body)
+        terminal = required_text(body, "terminal", limit=8)
+        created = required_text(body, "created_ms", limit=20)
+        try:
+            attachment = connection.attachment(terminal, created)
+        except ValueError as exc:
+            raise CommandError(str(exc), 409) from exc
+        except OSError as exc:
+            raise CommandError("The Herdr socket is unavailable. Check that Herdr Core is running.", 409) from exc
+        return attachment, None, None
 
     def _herdr_change(self, body, op_id, signature):
         connection = self._herdr_connection(body)

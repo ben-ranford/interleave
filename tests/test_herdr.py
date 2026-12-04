@@ -244,6 +244,45 @@ class HerdrTests(unittest.TestCase):
             self.assertEqual(workbench.command(disconnect), {"state": "disconnected"})
             self.assertEqual(workbench.state()["herdr_sessions"], {"state": "disconnected", "sessions": []})
 
+    def test_attachment_rechecks_live_project_identity_without_persisting_a_command(self):
+        self.endpoint = self.root / "core space.sock"
+        core = {"id": "verified"}
+
+        def reply_to(request):
+            return {
+                "server.status": {"core": core},
+                "terminal.get": self.reply,
+            }[request["method"]]
+
+        self.serve(reply_to=reply_to)
+        with Workbench(self.project, self.root / "db", herdr_socket=self.endpoint) as workbench:
+            attach = {"action": "herdr_attachment", "terminal": "t1b", "created_ms": "1234",
+                      "connection_id": workbench.herdr_sessions.connection_id}
+            result = workbench.command(attach)
+            self.assertEqual(result, {
+                "socket": str(self.endpoint), "terminal": "t1b",
+                "attach_command": f"env HC_SOCKET={shlex.quote(str(self.endpoint))} hc attach t1b",
+            })
+            self.assertEqual(workbench.db.execute("SELECT COUNT(*) FROM operations").fetchone()[0], 0)
+            self.assertEqual([request["method"] for request in self.requests],
+                             ["server.status", "server.status", "terminal.get"])
+            with self.assertRaisesRegex(CommandError, "connection changed"):
+                workbench.command(dict(attach, connection_id="stale"))
+            with self.assertRaisesRegex(CommandError, "Select a local"):
+                workbench.command(dict(attach, terminal="remote/t"))
+            with self.assertRaisesRegex(CommandError, "terminal changed"):
+                workbench.command(dict(attach, created_ms="1235"))
+            foreground = self.reply["foreground"]
+            self.reply["foreground"] = {"cwd": str(self.root)}
+            with self.assertRaisesRegex(CommandError, "terminal changed"):
+                workbench.command(attach)
+            self.reply.update(state="finished", foreground=foreground)
+            with self.assertRaisesRegex(CommandError, "terminal changed"):
+                workbench.command(attach)
+            core["id"] = "replacement"
+            with self.assertRaisesRegex(CommandError, "core changed"):
+                workbench.command(attach)
+
     def test_mutations_check_connection_scope_identity_and_dependents(self):
         children = [{"address": "t2", "parent": "t1b", "state": "live", "die_with_parent": True}]
         machines = []

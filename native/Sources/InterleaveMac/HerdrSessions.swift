@@ -120,24 +120,38 @@ struct HerdrSessionsView: View {
             Text([state, status, session.text("reported_block_reason")]
                 .filter { !$0.isEmpty && $0 != "unknown" }
                 .map(nativeStatus).joined(separator: " · ")).foregroundStyle(.secondary)
-            if state == "live", let command = HerdrAttachment.command(socket: manager.text("socket"), terminal: id) {
+            if state == "live" {
                 AdaptiveControls {
-                    Button("Open in Terminal") {
-                        Task {
-                            do { try await HerdrAttachment.open(command); notice = "" }
-                            catch { notice = error.localizedDescription }
-                        }
-                    }
-                    Button("Copy Attach Command") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(command, forType: .string)
-                        notice = "Paste the command in your terminal to attach to \(id)."
-                    }
+                    Button("Open in Terminal") { attach(session, connectionID: connection, copy: false) }
+                    Button("Copy Attach Command") { attach(session, connectionID: connection, copy: true) }
                     Button("Stop Terminal…") {
                         stopTarget = StopTarget(id: id, created: session.text("created_ms"), connection: connection)
                     }
                 }
             }
+        }
+    }
+
+    private func attach(_ session: JSONObject, connectionID: String, copy: Bool) {
+        let id = session.text("terminal")
+        Task {
+            do {
+                let result = try await host.command("herdr_attachment", [
+                    "connection_id": connectionID, "terminal": id, "created_ms": session.text("created_ms"),
+                ])
+                guard result.text("terminal") == id,
+                      let command = HerdrAttachment.command(socket: result.text("socket"), terminal: id) else {
+                    throw HostError.invalidResponse
+                }
+                if copy {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                    notice = "Paste the command in your terminal to attach to \(id)."
+                } else {
+                    try await HerdrAttachment.open(command)
+                    notice = ""
+                }
+            } catch { notice = error.localizedDescription }
         }
     }
 

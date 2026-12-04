@@ -12,7 +12,7 @@ const model = {
 const signatures = new Map();
 const MAX_ARCHIVE_BYTES = 1_500_000;
 const MAX_IMPORT_FILE_BYTES = 2_000_000;
-const readActions = new Set(["artifact_read", "handoff_preview", "export", "operation_status"]);
+const readActions = new Set(["artifact_read", "handoff_preview", "export", "operation_status", "herdr_attachment"]);
 const reviewDelivery = "Check delivery for the last action before trying another.";
 const activeStatuses = ["starting", "running", "awaiting_input"];
 const statusNames = {
@@ -491,23 +491,23 @@ function renderHerdrSessions(manager) {
       node("p", "row-meta", [session.state, session.reported_status, session.reported_block_reason].filter(Boolean).join(" · ")));
     if (session.state === "live") {
       const controls = node("div", "actions");
-      if (session.attach_command) controls.append(button("Attach…", () => {
+      const target = { ...connection, terminal: session.terminal, created_ms: session.created_ms };
+      if (session.attach_command) controls.append(confirmButton("Attach…", async () => {
+        const attachment = requireResult(await command("herdr_attachment", target));
         const content = node("div", "stack");
-        const code = node("pre", "scrollbox", session.attach_command);
+        const code = node("pre", "scrollbox", attachment.attach_command);
         content.append(node("p", "", "Run this command in your terminal."), code,
           dialogActions(confirmButton("Copy command", async () => {
-            await navigator.clipboard.writeText(session.attach_command);
+            await navigator.clipboard.writeText(attachment.attach_command);
             completeDialog("Attach command copied.");
           })));
         openDialog("Attach to " + title, content);
-      }));
+      }, "button"));
       controls.append(button("Stop terminal…", () => {
         const content = node("div", "stack");
         content.append(node("p", "", "End the program running in this terminal? To leave it running, detach in your terminal."),
           dialogActions(confirmButton("Stop terminal", async () => {
-            const result = requireResult(await command("herdr_stop", {
-              ...connection, terminal: session.terminal, created_ms: session.created_ms,
-            }, { showError: false }));
+            const result = requireResult(await command("herdr_stop", target, { showError: false }));
             completeDialog(result.status === "uncertain" ? result.detail : "Terminal stopped.");
           })));
         openDialog("Stop " + title + "?", content);
