@@ -40,7 +40,9 @@ struct InboxView: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .frame(maxWidth: 340)
+                        .labelsHidden()
+                        .accessibilityLabel("Requests")
+                        .frame(maxWidth: 310)
                         if !receiptMessage.isEmpty {
                             Label(receiptMessage, systemImage: "checkmark.circle")
                                 .font(.callout)
@@ -180,8 +182,16 @@ private struct RequestScope: View {
     let showDigest: Bool
 
     var body: some View {
-        LabeledContent("Target") { Text(request.text("target")).textSelection(.enabled) }
-        LabeledContent("Scope") { Text(request.text("scope")).textSelection(.enabled) }
+        LabeledContent("Target") {
+            Text(request.text("target"))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        LabeledContent("Scope") {
+            Text(request.text("scope"))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
         if let expires = hostDate(request["expires"]) {
             LabeledContent("Expires") {
                 Text(expires, format: .dateTime.month().day().hour().minute())

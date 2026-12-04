@@ -4,6 +4,7 @@ include interleave/pdf_render.swift
 recursive-include docs *.md
 recursive-include tests *.py *.mjs
 include scripts/build-mac-app.sh
+include scripts/build-cask-host.sh
 include native/Package.swift
 recursive-include native/Sources *.swift
 recursive-include native/Tests *.swift

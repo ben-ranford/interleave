@@ -281,6 +281,40 @@ struct HostTests {
     }
 
     @MainActor
+    @Test func testApplicationsBundleUsesOnlyItsPackagedHost() throws {
+        let fixture = try Harness()
+        defer { fixture.remove() }
+        let files = FileManager.default
+        let app = fixture.directory.appendingPathComponent("Applications/Interleave.app")
+        let contents = app.appendingPathComponent("Contents")
+        let host = contents.appendingPathComponent("Resources/host/bin/interleave")
+        try files.createDirectory(at: host.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0.1", "InterleaveBundledHost": true,
+        ]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        try "#!/bin/sh\nexit 0\n".write(to: host, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: host.path)
+        let bundle = try #require(Bundle(url: app))
+        let preferences = try #require(UserDefaults(suiteName: fixture.defaultsKey))
+        let model = HostModel(preferences: preferences, environment: ["PATH": "/usr/bin:/bin"], bundle: bundle)
+        #expect(model.resolvedHostExecutable?.path == host.resolvingSymlinksInPath().path)
+
+        let untrusted = app.deletingLastPathComponent().appendingPathComponent("bin/interleave")
+        try files.createDirectory(at: untrusted.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.moveItem(at: host, to: untrusted)
+        #expect(model.resolvedHostExecutable == nil)
+        try files.createSymbolicLink(at: host, withDestinationURL: untrusted)
+        #expect(model.resolvedHostExecutable == nil)
+
+        let custom = HostModel(preferences: preferences,
+                               environment: ["INTERLEAVE_HOST_EXECUTABLE": "/usr/bin/true"],
+                               bundle: bundle)
+        #expect(custom.resolvedHostExecutable?.path == "/usr/bin/true")
+    }
+
+    @MainActor
     @Test func testMissingExecutableCanBeReplaced() async throws {
         let harness = try Harness()
         defer { harness.remove() }

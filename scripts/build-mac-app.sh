@@ -52,9 +52,12 @@ fi
 
 export SDKROOT="$sdk"
 set -- --build-system native --sdk "$SDKROOT"
-if [ "${INTERLEAVE_MAC_HOMEBREW:-0}" = 1 ]; then
+if [ "${INTERLEAVE_MAC_HOMEBREW:-0}" = 1 ] || [ -n "${INTERLEAVE_MAC_CASK_PYTHON:-}" ]; then
     # Homebrew already sandboxes the build; macOS cannot nest the SwiftPM sandbox.
     set -- "$@" --disable-sandbox
+fi
+if [ -n "${INTERLEAVE_MAC_CASK_PYTHON:-}" ]; then
+    set -- "$@" --scratch-path "$staging/swift-build"
 fi
 swift build --package-path "$package" --configuration release "$@" --product InterleaveMac
 binary_dir=$(swift build --package-path "$package" --configuration release "$@" --show-bin-path)
@@ -99,7 +102,10 @@ PLIST
 plist="$bundle/Contents/Info.plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$plist"
 plutil -insert CFBundleVersion -string "$version" "$plist"
-if [ "${INTERLEAVE_MAC_HOMEBREW:-0}" = 1 ]; then
+if [ -n "${INTERLEAVE_MAC_CASK_PYTHON:-}" ]; then
+    /bin/sh "$root/scripts/build-cask-host.sh" "$INTERLEAVE_MAC_CASK_PYTHON" "$bundle/Contents/Resources/host"
+    plutil -insert InterleaveBundledHost -bool YES "$plist"
+elif [ "${INTERLEAVE_MAC_HOMEBREW:-0}" = 1 ]; then
     plutil -insert InterleaveHomebrew -bool YES "$plist"
 fi
 plutil -lint "$plist"

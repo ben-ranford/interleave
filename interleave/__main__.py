@@ -164,7 +164,7 @@ class Request(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="interleave", description=__doc__)
     parser.add_argument("--version", action="version", version=f"Interleave {__version__}")
     project_source = parser.add_mutually_exclusive_group(required=True)
     project_source.add_argument("--project", type=Path, help="Trusted project folder")

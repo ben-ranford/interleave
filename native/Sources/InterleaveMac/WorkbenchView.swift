@@ -154,7 +154,7 @@ struct WorkbenchView: View {
                     DraftEditor(projectID: host.snapshot.obj("project").text("id"), conversation: conversation)
                         .id(conversationID)
                 }
-                HStack {
+                AdaptiveControls {
                     Button("View Files", systemImage: "doc") { showFiles() }
                     Button("Open Receipts", systemImage: "doc.text.magnifyingglass") { panel = .receipts }
                     if !conversation.flag("imported") {
@@ -178,25 +178,23 @@ struct WorkbenchView: View {
         }
         let destination = selectedRun.text("engine").isEmpty ? conversation.text("engine") : selectedRun.text("engine")
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .top, spacing: 12) {
                 Text(conversation.text("title"))
                     .font(.largeTitle.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if compact {
-                    Button("Show Inspector", systemImage: "sidebar.right") { panel = .inspector }
-                        .help("Open the session inspector")
-                } else {
-                    Button("Toggle Inspector", systemImage: "sidebar.right") { showInspector.toggle() }
-                        .labelStyle(.iconOnly)
-                        .help(showInspector ? "Hide inspector" : "Show inspector")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(compact || !showInspector ? "Show Inspector" : "Hide Inspector", systemImage: "sidebar.right") {
+                    if compact { panel = .inspector } else { showInspector.toggle() }
                 }
+                .labelStyle(.iconOnly)
+                .help(compact || !showInspector ? "Show inspector" : "Hide inspector")
             }
             Text([project.text("name"), project.text("host"), engineName(destination, in: host.snapshot)]
                 .filter { !$0.isEmpty }.joined(separator: " · "))
                 .foregroundStyle(.secondary)
                 .font(.callout)
-            HStack {
+            AdaptiveControls {
                 if !status.isEmpty { StatusPill(nativeStatus(status), tint: nativeStatusColor(status)) }
                 if activeDetailRuns.contains(status) {
                     Button("Stop Run", systemImage: "stop.circle") {
@@ -226,7 +224,7 @@ struct WorkbenchView: View {
         }
         return VStack(alignment: .leading, spacing: 10) {
             if runs.count > 1 {
-                HStack {
+                AdaptiveControls {
                     SectionLabel(engineName(run.text("engine"), in: host.snapshot))
                     if selected {
                         StatusPill("Selected run", tint: workbenchAccent)
@@ -236,11 +234,14 @@ struct WorkbenchView: View {
             ForEach(events) { event in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(event.author(engine: engineName(run.text("engine"), in: host.snapshot))).font(.headline)
-                        Spacer()
+                        Text(event.author(engine: engineName(run.text("engine"), in: host.snapshot)))
+                            .font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if event.created > 0 {
                             Text(Date(timeIntervalSince1970: event.created), style: .time)
                                 .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                     Text(event.text).font(.callout)
@@ -250,15 +251,20 @@ struct WorkbenchView: View {
                 .detailCard()
             }
             ForEach(requests, id: \.idForDetail) { request in
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(request.text("kind") == "question" ? "Question" : "Approval request").font(.headline)
-                        Text(request.text("text")).font(.callout).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(request.text("kind") == "question" ? "Question" : "Approval request")
+                        .font(.headline)
+                    Text(request.text("text"))
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    HStack(spacing: 8) {
                         StatusPill(nativeStatus(request.text("status")), tint: nativeStatusColor(request.text("status")))
-                    }
-                    Spacer()
-                    if let openInbox, request.text("status") == "pending" {
-                        Button("Open Inbox", action: openInbox)
+                        Spacer(minLength: 0)
+                        if let openInbox, request.text("status") == "pending" {
+                            Button("Open Inbox", action: openInbox)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
                     }
                 }
                 .detailCard()
@@ -287,8 +293,10 @@ struct WorkbenchView: View {
                     } label: {
                         Label(file.text("path"), systemImage: "doc")
                             .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .help(file.text("path"))
                 }
                 if !files.isEmpty {

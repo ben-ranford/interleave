@@ -51,14 +51,11 @@ Record which engine operations passed offline fixtures and which passed live pro
 
 ## Verify the Homebrew release
 
-The tap formula builds from the tagged GitHub source archive. Compare its SHA-256 with a fresh download. The formula uses a checksum-pinned setuptools wheel during the build and installs the host in a separate Python environment. On Mac it also builds Interleave.app and installs it alongside the host. The bundle version comes from `interleave/__init__.py`.
-
-The Mac app installed from source is signed locally. GitHub provides the buildable source and the Python wheel.
+The tap cask uses a checksum-pinned GitHub source archive. On Mac it compiles the Swift app and installs the bundle in Applications. The app contains the matching host and uses Homebrew’s Python runtime. On Linux the cask installs the command-line host and browser workbench.
 
 ```sh
-brew install --build-from-source ben-ranford/tap/interleave
-brew test ben-ranford/tap/interleave
+brew install ben-ranford/tap/interleave
 interleave --version
 ```
 
-On Mac, run `interleave-mac --demo` and check that the app opens with the installed host. Test an upgrade using a separate state directory with a conversation and receipts from the previous release.
+On Mac, open `/Applications/Interleave.app` in Finder. Start the Juniper demo, answer a question in the Inbox, and check that the reply appears in the conversation. Resize the window with an inspector open and check that action labels remain readable. On Linux, run `interleave --demo` and open the browser workbench. Test an upgrade with a separate state directory containing an existing conversation and its receipts.

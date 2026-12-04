@@ -56,6 +56,7 @@ struct FileInspectorView: View {
                     List(available, id: \.pathForDetail, selection: selectedPath) { file in
                         Label(file.text("path"), systemImage: fileIcon(file.text("kind")))
                             .lineLimit(1)
+                            .truncationMode(.middle)
                             .help(file.text("path"))
                             .tag(file.text("path"))
                     }
@@ -104,10 +105,13 @@ struct FileInspectorView: View {
             } else {
                 HStack(alignment: .firstTextBaseline) {
                     Text(URL(fileURLWithPath: artifact.text("path")).lastPathComponent)
-                        .font(.title3.weight(.semibold)).textSelection(.enabled)
-                    Spacer()
+                        .font(.title3.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     if canEdit {
                         Button("Edit Source", systemImage: "square.and.pencil") { showEditor = true }
+                            .fixedSize(horizontal: true, vertical: false)
                             .disabled(!host.detailReady)
                     }
                 }
@@ -121,6 +125,8 @@ struct FileInspectorView: View {
                         ForEach(tabs, id: \.self) { item in Text(item.rawValue).tag(item) }
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .accessibilityLabel("File view")
                 }
                 Group {
                     switch tab {
@@ -178,7 +184,7 @@ struct FileInspectorView: View {
                 Text(artifact.text("preview_detail")).font(.callout).foregroundStyle(.secondary)
             }
             if isPDF {
-                HStack {
+                AdaptiveControls {
                     if pages > 0 {
                         Button("Previous Page", systemImage: "chevron.left") { location.page -= 1 }
                             .labelStyle(.iconOnly).disabled(page <= 1)
@@ -186,7 +192,6 @@ struct FileInspectorView: View {
                         Button("Next Page", systemImage: "chevron.right") { location.page += 1 }
                             .labelStyle(.iconOnly).disabled(page >= pages)
                     }
-                    Spacer()
                     Button("Save PDF…", systemImage: "arrow.down.document") { savePDF() }
                 }
             }

@@ -24,9 +24,9 @@ final class HostModel: ObservableObject {
             return configured.hasPrefix("/") && isExecutable(url) ? url : nil
         }
         if isHomebrewBundle {
-            guard let brewKeg else { return nil }
-            let executable = brewKeg.appendingPathComponent("bin/interleave").resolvingSymlinksInPath()
-            return executable.path.hasPrefix(brewKeg.path + "/") && isExecutable(executable) ? executable : nil
+            guard let packagedHost else { return nil }
+            let executable = packagedHost.executable.resolvingSymlinksInPath()
+            return executable.path.hasPrefix(packagedHost.root.path + "/") && isExecutable(executable) ? executable : nil
         }
         return ["/opt/homebrew/bin/interleave", "/usr/local/bin/interleave", NSHomeDirectory() + "/.local/bin/interleave"]
             .map { URL(fileURLWithPath: $0) }
@@ -43,7 +43,7 @@ final class HostModel: ObservableObject {
     private let environment: [String: String]
     private let pendingDirectory: URL
     private let isHomebrewBundle: Bool
-    private let brewKeg: URL?
+    private let packagedHost: (executable: URL, root: URL)?
     private var workspace: Workspace?
     private var generation = 0
     private var revision = 0
@@ -63,18 +63,22 @@ final class HostModel: ObservableObject {
     ) {
         self.preferences = preferences
         self.environment = environment
-        isHomebrewBundle = bundle.object(forInfoDictionaryKey: "InterleaveHomebrew") as? Bool == true
+        let hasBundledHost = bundle.object(forInfoDictionaryKey: "InterleaveBundledHost") as? Bool == true
+        isHomebrewBundle = hasBundledHost || bundle.object(forInfoDictionaryKey: "InterleaveHomebrew") as? Bool == true
         let installedBundle = bundle.bundleURL.resolvingSymlinksInPath()
         let keg = installedBundle.deletingLastPathComponent()
         let rack = keg.deletingLastPathComponent()
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        if isHomebrewBundle, installedBundle.lastPathComponent == "Interleave.app",
-           rack.lastPathComponent == "interleave", rack.deletingLastPathComponent().lastPathComponent == "Cellar",
-           let version, let kegVersion = keg.lastPathComponent.split(separator: "_", maxSplits: 1).first,
-           kegVersion == version {
-            brewKeg = keg
+        if hasBundledHost {
+            packagedHost = (installedBundle.appendingPathComponent("Contents/Resources/host/bin/interleave"), installedBundle)
+        } else if isHomebrewBundle, installedBundle.lastPathComponent == "Interleave.app",
+                  rack.lastPathComponent == "interleave",
+                  rack.deletingLastPathComponent().lastPathComponent == "Cellar",
+                  let version, let kegVersion = keg.lastPathComponent.split(separator: "_", maxSplits: 1).first,
+                  kegVersion == version {
+            packagedHost = (keg.appendingPathComponent("bin/interleave"), keg)
         } else {
-            brewKeg = nil
+            packagedHost = nil
         }
         hostExecutable = preferences.string(forKey: "HostExecutable").map { URL(fileURLWithPath: $0) }
         let stateDirectory = environment["XDG_STATE_HOME"].flatMap { override in
@@ -205,7 +209,7 @@ final class HostModel: ObservableObject {
         guard let workspace else { return }
         guard let executable = resolvedHostExecutable else {
             if isHomebrewBundle, hostExecutable == nil, environment["INTERLEAVE_HOST_EXECUTABLE"] == nil {
-                failLaunch("Open Interleave with interleave-mac, or choose the host in Settings.")
+                failLaunch("Reinstall Interleave with Homebrew, or choose the host in Settings.")
                 return
             }
             failLaunch("Install the Interleave host or select its executable in Settings.")

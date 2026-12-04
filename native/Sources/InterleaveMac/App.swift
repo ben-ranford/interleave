@@ -171,6 +171,7 @@ private struct AppShell: View {
                     Label(errorMessage, systemImage: "exclamationmark.circle")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 8)
@@ -283,7 +284,7 @@ private struct AppShell: View {
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
-                    HStack {
+                    AdaptiveControls {
                         Button("Try Again") { host.reconnect() }
                         Button("Open Settings") { destination = .settings }
                     }
@@ -309,7 +310,7 @@ private struct AppShell: View {
                 if !matches.isEmpty {
                     SectionLabel("Conversations")
                     ForEach(matches, id: \.rowID) { conversation in
-                        Button(conversation.text("title")) {
+                        searchResult(conversation.text("title")) {
                             showConversation(conversation.text("id"), nil)
                         }
                     }
@@ -317,7 +318,7 @@ private struct AppShell: View {
                 if !requests.isEmpty {
                     SectionLabel("Requests")
                     ForEach(requests, id: \.rowID) { request in
-                        Button(request.text("text")) {
+                        searchResult(request.text("text")) {
                             inboxSelection = request.text("id")
                             destination = .inbox
                             query = ""
@@ -330,33 +331,47 @@ private struct AppShell: View {
         }
     }
 
+    private func searchResult(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(workbenchAccent)
+        }
+        .buttonStyle(.plain)
+    }
+
     private var connectionBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.circle")
-                .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(host.pending ? "Delivery unconfirmed" : "Local host offline")
-                    .font(.callout.weight(.semibold))
-                if host.pending {
-                    Text(host.retryAllowed
-                         ? "The host has no receipt. Retrying uses the same operation ID."
-                         : "Check for a receipt before sending anything again.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        AdaptiveControls {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.circle")
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(host.pending ? "Delivery unconfirmed" : "Local host offline")
+                        .font(.callout.weight(.semibold))
+                    if host.pending {
+                        Text(host.retryAllowed
+                             ? "The host has no receipt. Retrying uses the same operation ID."
+                             : "Check for a receipt before sending anything again.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
-            Spacer(minLength: 8)
-            if host.phase == "offline" {
-                Button("Reconnect") { host.reconnect() }
-            } else {
-                Button("Check Delivery") { Task { await host.checkPending() } }
-                    .disabled(host.busy || host.phase != "online")
-                if host.retryAllowed {
-                    Button("Retry Same Action") { Task { await host.retryPending() } }
+            AdaptiveControls {
+                if host.phase == "offline" {
+                    Button("Reconnect") { host.reconnect() }
+                } else {
+                    Button("Check Delivery") { Task { await host.checkPending() } }
                         .disabled(host.busy || host.phase != "online")
+                    if host.retryAllowed {
+                        Button("Retry Same Action") { Task { await host.retryPending() } }
+                            .disabled(host.busy || host.phase != "online")
+                    }
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 18)
         .padding(.vertical, 9)
         .background(.quaternary.opacity(0.3))
@@ -372,6 +387,7 @@ private struct AppShell: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 trailing()
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -381,6 +397,7 @@ private struct AppShell: View {
             .background(selected ? workbenchAccent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
+        .help(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 0, leading: 7, bottom: 0, trailing: 7))

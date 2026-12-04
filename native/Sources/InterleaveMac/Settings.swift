@@ -31,18 +31,18 @@ struct MacSettings: View {
                 if let url = host.resolvedHostExecutable {
                     LabeledContent("Executable") {
                         Text(url.path)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
                 } else {
                     Text("Install Interleave with Homebrew or choose the installed executable.")
                         .foregroundStyle(.secondary)
                 }
-                HStack {
+                AdaptiveControls {
                     Button("Choose Executable…", action: chooseHost)
                     if host.hostExecutable != nil {
                         Button("Find Host Automatically") { host.hostExecutable = nil }
                     }
-                    Spacer()
                     if host.phase == "offline" || connected {
                         Button(connected ? "Refresh" : "Reconnect") {
                             if connected {
@@ -85,10 +85,9 @@ struct MacSettings: View {
             }
 
             Section("Workspace") {
-                HStack {
+                AdaptiveControls {
                     Button("Open Project…", action: chooseProject)
                     Button("Open Offline Demo", action: openDemo)
-                    Spacer()
                     if projectOpen || connected {
                         Button("Disconnect") { host.disconnect() }
                     }
@@ -129,7 +128,8 @@ struct MacSettings: View {
                         .font(.caption.weight(.semibold))
                 }
             }
-            Spacer()
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             StatusPill(ready ? "Ready" : connected ? "Setup required" : "Host offline",
                        tint: ready ? .green : .orange)
         }

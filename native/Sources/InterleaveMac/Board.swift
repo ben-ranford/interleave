@@ -69,7 +69,7 @@ struct BoardView: View {
     }
 
     private var filters: some View {
-        HStack {
+        AdaptiveControls {
             Picker("Engine", selection: $engine) {
                 Text("All engines").tag("")
                 ForEach(engines, id: \.self) { id in
@@ -83,7 +83,6 @@ struct BoardView: View {
                 }
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var observationAvailable: Bool {

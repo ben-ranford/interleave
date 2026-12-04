@@ -25,6 +25,7 @@ struct DetailError: View {
         Label(message, systemImage: "exclamationmark.circle")
             .font(.callout)
             .foregroundStyle(.red)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
     }

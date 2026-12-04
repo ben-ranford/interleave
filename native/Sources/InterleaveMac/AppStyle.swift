@@ -14,6 +14,18 @@ extension Dictionary where Key == String, Value == Any {
     var rowID: String { text("id") }
 }
 
+struct AdaptiveControls<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8, content: content)
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 8, content: content)
+        }
+    }
+}
+
 struct StatusPill: View {
     let title: String
     let tint: Color
@@ -28,6 +40,7 @@ struct StatusPill: View {
             .font(.caption.weight(.semibold))
             .foregroundStyle(tint == .secondary ? Color.secondary : Color.primary)
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
@@ -92,11 +105,13 @@ struct ShellRow: View {
                 Text(title)
                     .font(.body.weight(.semibold))
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -34,7 +34,7 @@ struct DataView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 ScreenHeading("Data", subtitle: "Export selected conversations and files, or open a read-only archive.")
-                HStack {
+                AdaptiveControls {
                     Button("Export Archive…", systemImage: "square.and.arrow.up") { sheet = .export }
                         .buttonStyle(.borderedProminent)
                         .disabled(!host.detailReady || records.isEmpty)
@@ -88,12 +88,19 @@ struct DataView: View {
                 let isRunning = host.snapshot.rows("runs").contains {
                     $0.text("conversation_id") == id && activeDetailRuns.contains($0.text("status"))
                 }
-                HStack {
+                HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         if let openConversation {
-                            Button(item.text("title")) { openConversation(id) }
-                                .buttonStyle(.borderless)
-                                .font(.headline)
+                            Button {
+                                openConversation(id)
+                            } label: {
+                                Text(item.text("title"))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.headline)
+                            .foregroundStyle(workbenchAccent)
                         } else {
                             Text(item.text("title")).font(.headline)
                         }
@@ -101,10 +108,11 @@ struct DataView: View {
                             .foregroundStyle(.secondary)
                             .font(.callout)
                     }
-                    Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button("Delete…", systemImage: "trash", role: .destructive) {
                         deletion = Deletion(id: id, title: item.text("title"))
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(!host.detailReady || isRunning)
                     .help(isRunning ? "Stop the active run to delete this conversation" : "Delete this conversation’s local records")
                 }

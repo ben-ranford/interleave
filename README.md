@@ -10,10 +10,12 @@ Use Homebrew on Mac or Linux.
 brew install ben-ranford/tap/interleave
 ```
 
-If Homebrew asks you to trust the formula, run `brew trust --formula ben-ranford/tap/interleave` and repeat the install. On Mac, Homebrew builds the app with Xcode or the Command Line Tools. The app requires macOS 14 or later.
+On macOS 14 or later, Homebrew compiles Interleave with Xcode or the Command Line Tools and installs it in Applications. Homebrew also installs the Python runtime for the local host.
 
-- **Mac:** Run `interleave-mac`. To open the app from Finder, use Go to Folder and paste the path printed by `brew --prefix interleave`, then open **Interleave.app**.
-- **Browser:** Run `interleave --demo` on Mac or Linux. The Python wheel from GitHub Releases also installs the host and browser workbench on Python 3.11 or later.
+- On Mac, open **Interleave** from Applications or run `interleave-mac`.
+- For the browser workbench, run `interleave --demo` on Mac or Linux. The Python wheel from GitHub Releases also installs the host and browser workbench on Python 3.11 or later.
+
+If you installed version 1.0.0 or earlier and Homebrew reports that the `interleave` command is already linked, quit Interleave, run `brew unlink --formula interleave`, then repeat the install command. Your conversations and receipts are stored separately.
 
 ## Try the demo
 
@@ -35,7 +37,7 @@ Interleave supports Codex, Claude Code, Grok via xAI, and Google Antigravity. Th
 For engines configured in your shell, quit Interleave and start the Mac app from that shell:
 
 ```sh
-"$(brew --prefix interleave)/Interleave.app/Contents/MacOS/InterleaveMac"
+/Applications/Interleave.app/Contents/MacOS/InterleaveMac
 ```
 
 ## Build from source

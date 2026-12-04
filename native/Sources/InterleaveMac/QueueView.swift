@@ -104,7 +104,7 @@ struct DraftEditor: View {
                 DetailError(message: "The saved draft changed. Review it before replacing it.")
                 DisclosureGroup("Compare with saved draft") {
                     DetailReviewText(text: saved.text).frame(height: 65)
-                    HStack {
+                    AdaptiveControls {
                         Button("Use Saved Draft") {
                             drafts.remove(scope)
                             errorMessage = ""
@@ -117,7 +117,7 @@ struct DraftEditor: View {
                 }
             }
             if !errorMessage.isEmpty { DetailError(message: errorMessage) }
-            HStack {
+            AdaptiveControls {
                 Button("Queue Follow-up") { save(queue: true) }
                     .buttonStyle(.borderedProminent)
                     .disabled(!host.detailReady || conflicted || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -201,6 +201,7 @@ struct QueueView: View {
             if !failure.isEmpty { DetailError(message: failure) }
             if rows.isEmpty {
                 ContentUnavailableView("No queued follow-ups", systemImage: "tray")
+                    .frame(maxHeight: .infinity)
             } else {
                 List(rows, id: \.idForDetail) { row in queueRow(row) }
             }
@@ -230,7 +231,7 @@ struct QueueView: View {
                 StatusPill(nativeStatus(status), tint: nativeStatusColor(status))
             }
             if status == "queued" {
-                HStack {
+                AdaptiveControls {
                     Button("Move Up", systemImage: "arrow.up") { move(id, direction: "up") }
                         .labelStyle(.iconOnly)
                         .disabled(!host.detailReady || id == queued.first)
@@ -243,7 +244,6 @@ struct QueueView: View {
                         .disabled(!host.detailReady)
                     Button("Remove", role: .destructive) { review = QueueReview(kind: .remove, row: row) }
                         .disabled(!host.detailReady)
-                    Spacer()
                     Button("Review Dispatch") {
                         let project = host.snapshot.obj("project")
                         review = QueueReview(kind: .dispatch, row: row, route: engine,

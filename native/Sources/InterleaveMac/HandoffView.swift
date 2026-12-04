@@ -39,10 +39,9 @@ struct HandoffView: View {
             } else {
                 configure
             }
-            if !failure.isEmpty { DetailError(message: failure) }
         }
         .padding(24)
-        .frame(width: 600, height: 510)
+        .frame(width: 600, height: 460)
         .onAppear {
             text = initialText
             destination = alternatives.first?.text("id") ?? ""
@@ -61,7 +60,7 @@ struct HandoffView: View {
             }
             Text("Task and context").font(.headline)
             TextEditor(text: $text)
-                .frame(minHeight: 75, maxHeight: 105)
+                .frame(height: 75)
                 .border(.quaternary)
                 .accessibilityLabel("Task and context")
             Text("Include file excerpts").font(.headline)
@@ -80,6 +79,7 @@ struct HandoffView: View {
                     .disabled(!paths.contains(path) && paths.count >= 10)
                 }
             }
+            if !failure.isEmpty { DetailError(message: failure) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -100,15 +100,30 @@ struct HandoffView: View {
             || route.text("model") != item.preview.text("model")
         return VStack(alignment: .leading, spacing: 12) {
             DetailSheetHeader(title: "Review handoff", description: project)
-            LabeledContent("Destination", value: reviewedRoute)
-            DetailReviewText(text: item.preview.text("text")).frame(minHeight: 120)
-            if let excluded = item.preview["exclusions"] as? [String], !excluded.isEmpty {
-                Text("Excluded from handoff").font(.headline)
-                ForEach(excluded, id: \.self) { value in
-                    Label(value, systemImage: "minus").font(.callout).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    LabeledContent("Destination") {
+                        Text(reviewedRoute).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(item.preview.text("text"))
+                        .font(.callout)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 6))
+                    if let excluded = item.preview["exclusions"] as? [String], !excluded.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Excluded from handoff").font(.headline)
+                            ForEach(excluded, id: \.self) { value in
+                                Label(value, systemImage: "minus").font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
             }
             if changed { DetailError(message: "The destination changed. Go back to review the handoff again.") }
+            if !failure.isEmpty { DetailError(message: failure) }
             HStack {
                 Button("Back") {
                     prepared = nil
@@ -116,7 +131,7 @@ struct HandoffView: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Start on \(label)") { commit(item) }
+                Button("Start Run") { commit(item) }
                     .buttonStyle(.borderedProminent)
                     .disabled(!host.detailReady || changed)
             }
