@@ -1,10 +1,23 @@
 import SwiftUI
 
+struct BoardLaneAnchor: Equatable {
+    let cardID: String
+    var atBottom = false
+}
+
+private struct BoardCardBounds: PreferenceKey {
+    static var defaultValue: [String: CGRect] { [:] }
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 struct BoardPresentation {
     var engine = ""
     var status: BoardLane?
     var leadingLane: BoardLane?
-    var topCardIDs: [BoardLane: String] = [:]
+    var laneAnchors: [BoardLane: BoardLaneAnchor] = [:]
     var selectedID: String?
     var returnFromLane: BoardLane?
 
@@ -15,7 +28,7 @@ struct BoardPresentation {
               let lane = lanes.first(where: { $0.1.contains { $0.id == selectedID } })?.0 else { return nil }
         if lane != previousLane {
             leadingLane = lane
-            topCardIDs[lane] = selectedID
+            laneAnchors[lane] = BoardLaneAnchor(cardID: selectedID)
         }
         return selectedID
     }
@@ -30,6 +43,8 @@ struct BoardView: View {
     @State private var showingHerdr = false
     @State private var followUp: BoardActivity?
     @FocusState private var focusedCardID: String?
+    @State private var restoringCardID: String?
+    @State private var visibleCards: [BoardLane: Set<String>] = [:]
 
     private let minimumLaneWidth: CGFloat = 164
     private let laneSpacing: CGFloat = 10
@@ -87,11 +102,8 @@ struct BoardView: View {
                 .detailCard(padding: 8)
             }
             .padding(20)
-            .task {
-                if let restoredID = presentation.restoreSelection(in: groups) {
-                    await Task.yield()
-                    focusedCardID = restoredID
-                }
+            .onAppear {
+                restoringCardID = presentation.restoreSelection(in: groups)
             }
         }
         .sheet(isPresented: $showingHerdr) {
@@ -146,48 +158,104 @@ struct BoardView: View {
             }
             .padding(.horizontal, 2)
             Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 7) {
-                    if entries.isEmpty {
-                        Text(lane == .queued ? "No queued follow-ups" : "No runs")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .detailCard(padding: 8)
-                    }
-                    ForEach(entries) { entry in
-                        let isSelected = presentation.selectedID == entry.id
-                        Button {
-                            presentation.selectedID = entry.id
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(entry.title).font(.callout.weight(.semibold)).lineLimit(3)
-                                Text(entry.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                Text(nativeStatus(entry.status)).font(.caption.weight(.medium))
-                            }
-                            .detailCard(
-                                background: isSelected ? workbenchAccent.opacity(0.12) : nil,
-                                outline: isSelected ? workbenchAccent : nil,
-                                padding: 8
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .focused($focusedCardID, equals: entry.id)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityIdentifier("board-" + entry.id)
-                    }
-                }
-                .scrollTargetLayout()
-                .padding(2)
-            }
-            .scrollPosition(id: Binding(
-                get: { presentation.topCardIDs[lane] },
-                set: { id in
-                    if let id { presentation.topCardIDs[lane] = id }
-                }
-            ), anchor: .top)
+            laneCards(lane, entries: entries)
         }
         .detailCard(background: Color(nsColor: .underPageBackgroundColor), padding: 7)
+    }
+
+    private func laneCards(_ lane: BoardLane, entries: [BoardActivity]) -> some View {
+        GeometryReader { viewport in
+            ScrollViewReader { scroll in
+                let saved = presentation.laneAnchors[lane]
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 7) {
+                        if entries.isEmpty {
+                            Text(lane == .queued ? "No queued follow-ups" : "No runs")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .detailCard(padding: 8)
+                        }
+                        ForEach(entries) { entry in
+                            laneCard(entry)
+                                .id(entry.id)
+                                .background {
+                                    GeometryReader { row in
+                                        Color.clear.preference(key: BoardCardBounds.self,
+                                            value: [entry.id: row.frame(in: .named(lane))])
+                                    }
+                                }
+                        }
+                    }
+                    .padding(2)
+                }
+                .coordinateSpace(name: lane)
+                .accessibilityLabel(lane.rawValue + " cards")
+                .onAppear {
+                    if let saved {
+                        scroll.scrollTo(saved.cardID, anchor: saved.atBottom ? .bottom : .top)
+                    }
+                }
+                .onPreferenceChange(BoardCardBounds.self) { bounds in
+                    let visible = entries.map(\.id).filter {
+                        guard let frame = bounds[$0] else { return false }
+                        return frame.maxY > 0 && frame.minY < viewport.size.height
+                    }
+                    let cards = Set(visible)
+                    if visibleCards[lane] != cards { visibleCards[lane] = cards }
+                    guard let first = visible.first else { return }
+                    var anchor = BoardLaneAnchor(cardID: first)
+                    if first != entries.first?.id, let last = entries.last?.id,
+                       let frame = bounds[last], frame.maxY <= viewport.size.height {
+                        anchor = BoardLaneAnchor(cardID: last, atBottom: true)
+                    }
+                    if presentation.laneAnchors[lane] != anchor {
+                        presentation.laneAnchors[lane] = anchor
+                    }
+                }
+                .onChange(of: restoringCardID, initial: true) { _, cardID in
+                    guard let cardID, entries.contains(where: { $0.id == cardID }) else { return }
+                    if let saved {
+                        scroll.scrollTo(saved.cardID, anchor: saved.atBottom ? .bottom : .top)
+                    }
+                    scroll.scrollTo(cardID)
+                }
+            }
+        }
+    }
+
+    private func laneCard(_ entry: BoardActivity) -> some View {
+        let isSelected = presentation.selectedID == entry.id
+        return Button {
+            presentation.selectedID = entry.id
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.title).font(.callout.weight(.semibold)).lineLimit(3)
+                Text(entry.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(nativeStatus(entry.status)).font(.caption.weight(.medium))
+            }
+            .detailCard(
+                background: isSelected ? workbenchAccent.opacity(0.12) : nil,
+                outline: isSelected ? workbenchAccent : nil,
+                padding: 8
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable()
+        .focused($focusedCardID, equals: entry.id)
+        .onKeyPress(.space) {
+            presentation.selectedID = entry.id
+            return .handled
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("board-" + entry.id)
+        .task(id: restoringCardID == entry.id) {
+            guard restoringCardID == entry.id else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            focusedCardID = entry.id
+            restoringCardID = nil
+        }
     }
 
     private func selectionDetails(_ entry: BoardActivity, in lane: BoardLane) -> some View {
@@ -205,6 +273,9 @@ struct BoardView: View {
                 if entry.followUpID != nil {
                     followUp = entry
                 } else {
+                    if visibleCards[lane]?.contains(entry.id) != true {
+                        presentation.laneAnchors[lane] = BoardLaneAnchor(cardID: entry.id)
+                    }
                     presentation.returnFromLane = lane
                     openConversation(entry.conversationID, entry.runID)
                 }

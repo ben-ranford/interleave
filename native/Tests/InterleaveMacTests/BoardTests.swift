@@ -28,15 +28,17 @@ struct BoardTests {
             ["id": "old-run", "status": "running"], ["id": "selected", "status": "running"],
             ["id": "other", "status": "awaiting_input"],
         ]
+        let running = BoardLaneAnchor(cardID: "run-old-run")
+        let waiting = BoardLaneAnchor(cardID: "run-other", atBottom: true)
         var presentation = BoardPresentation(leadingLane: .running,
-                                             topCardIDs: [.running: "run-old-run", .waiting: "run-other"],
+                                             laneAnchors: [.running: running, .waiting: waiting],
                                              selectedID: "run-selected", returnFromLane: .running)
         func groups(_ runs: [JSONObject]) -> [(BoardLane, [BoardActivity])] {
             BoardLane.allCases.map { ($0, boardActivities(in: $0, snapshot: ["runs": runs])) }
         }
 
         #expect(presentation.restoreSelection(in: groups(runs)) == "run-selected")
-        #expect(presentation.topCardIDs == [.running: "run-old-run", .waiting: "run-other"])
+        #expect(presentation.laneAnchors == [.running: running, .waiting: waiting])
         #expect(presentation.leadingLane == .running)
         #expect(presentation.restoreSelection(in: groups(runs)) == nil)
 
@@ -45,7 +47,7 @@ struct BoardTests {
         presentation.returnFromLane = .running
         #expect(presentation.restoreSelection(in: groups(updated)) == "run-selected")
         #expect(presentation.leadingLane == .waiting)
-        #expect(presentation.topCardIDs == [.running: "run-old-run", .waiting: "run-selected"])
+        #expect(presentation.laneAnchors == [.running: running, .waiting: BoardLaneAnchor(cardID: "run-selected")])
 
         presentation.returnFromLane = .waiting
         #expect(presentation.restoreSelection(in: groups([])) == nil)
