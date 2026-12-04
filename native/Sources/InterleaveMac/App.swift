@@ -16,7 +16,7 @@ struct InterleaveApp: App {
     var body: some Scene {
         Window("Interleave", id: "workbench") {
             AppShell(destination: $destination, selection: $selection, inboxSelection: $inboxSelection,
-                     showingGettingStarted: $showingGettingStarted)
+                     showingGettingStarted: $showingGettingStarted, navigate: navigate)
                 .environmentObject(host)
                 .environmentObject(workbenchDrafts)
                 .tint(workbenchAccent)
@@ -43,7 +43,7 @@ struct InterleaveApp: App {
             }
             CommandMenu("Workspace") {
                 ForEach(Array(Destination.allCases.enumerated()), id: \.element) { index, item in
-                    Button(item.title) { destination = item }
+                    Button(item.title) { navigate(to: item) }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                 }
                 Divider()
@@ -54,8 +54,7 @@ struct InterleaveApp: App {
         }
 
         MenuBarExtra {
-            AppMenu(destination: $destination, inboxSelection: $inboxSelection,
-                    showingGettingStarted: $showingGettingStarted)
+            AppMenu(inboxSelection: $inboxSelection, openInbox: { navigate(to: .inbox) })
                 .environmentObject(host)
                 .tint(workbenchAccent)
         } label: {
@@ -64,6 +63,13 @@ struct InterleaveApp: App {
                   systemImage: count == 0 ? "rectangle.stack" : "rectangle.stack.badge.person.crop")
         }
         .menuBarExtraStyle(.window)
+    }
+
+    private func navigate(to target: Destination) {
+        if target == .inbox && !host.snapshot.obj("project").text("id").isEmpty {
+            showingGettingStarted = false
+        }
+        destination = target
     }
 }
 
@@ -109,6 +115,7 @@ private struct AppShell: View {
     @Binding var selection: SessionSelection?
     @Binding var inboxSelection: String?
     @Binding var showingGettingStarted: Bool
+    let navigate: (Destination) -> Void
     @State private var projectCandidate: ProjectCandidate?
     @State private var startRequested = false
     @State private var query = ""
@@ -150,7 +157,7 @@ private struct AppShell: View {
                     ForEach(Destination.allCases, id: \.self) { item in
                         sidebarLink(item.title, icon: item.icon, selected: item == destination) {
                             query = ""
-                            destination = item
+                            navigate(item)
                         } trailing: {
                             let count = pendingInboxRequests(host.snapshot).count
                             if item == .inbox, host.phase == "online", count > 0 {
@@ -292,7 +299,7 @@ private struct AppShell: View {
                     SessionSelection(conversationID: $0.text("id"), runID: nil)
                 }) {
                     WorkbenchView(conversationID: current.conversationID, runID: current.runID) {
-                        destination = .inbox
+                        navigate(.inbox)
                     }
                     .id(current)
                 } else {
@@ -391,7 +398,7 @@ private struct AppShell: View {
                     ForEach(requests, id: \.rowID) { request in
                         searchResult(request.text("text")) {
                             inboxSelection = request.text("id")
-                            destination = .inbox
+                            navigate(.inbox)
                             query = ""
                         }
                     }
@@ -538,9 +545,8 @@ private struct AppShell: View {
 private struct AppMenu: View {
     @EnvironmentObject private var host: HostModel
     @Environment(\.openWindow) private var openWindow
-    @Binding var destination: Destination
     @Binding var inboxSelection: String?
-    @Binding var showingGettingStarted: Bool
+    let openInbox: () -> Void
 
     var body: some View {
         let requests = host.phase == "online" ? pendingInboxRequests(host.snapshot) : []
@@ -581,10 +587,7 @@ private struct AppMenu: View {
     }
 
     private func showInbox() {
-        if host.phase == "online" {
-            showingGettingStarted = false
-        }
-        destination = .inbox
+        openInbox()
         NSApplication.shared.activate()
         openWindow(id: "workbench")
     }
