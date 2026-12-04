@@ -70,7 +70,7 @@ struct DataView: View {
         .alert(item: $deletion) { item in
             Alert(
                 title: Text("Delete conversation?"),
-                message: Text("Delete the local history for “\(item.title)”? Saved archives stay on disk."),
+                message: Text("Delete the local history for “\(item.title)”? Project files, provider copies, backups, and saved archives stay where they are."),
                 primaryButton: .destructive(Text("Delete Conversation")) { delete(item) },
                 secondaryButton: .cancel()
             )

@@ -2,6 +2,27 @@ import Testing
 @testable import InterleaveMac
 
 struct BoardTests {
+    @Test func fiveLanesKeepStableOrderDuringAStatusChange() {
+        let statuses = ["starting", "running", "awaiting_input", "interrupted", "failed",
+                        "cancelled", "succeeded", "reconciled", "imported"]
+        let runs: [JSONObject] = (0..<50).map { index in
+            ["id": "run-\(index)", "conversation_id": "one", "status": statuses[index % statuses.count],
+             "engine": "fixture"]
+        }
+        let snapshot: JSONObject = ["runs": runs, "conversations": [["id": "one", "title": "Same title"]]]
+        let lanes = BoardLane.allCases
+        #expect(lanes == [.running, .waiting, .queued, .recover, .finished])
+        #expect(lanes.map { boardActivities(in: $0, snapshot: snapshot).count } == [12, 6, 0, 17, 15])
+        #expect(lanes.map { boardActivities(in: $0, snapshot: snapshot, engine: "other").count } == [0, 0, 0, 0, 0])
+
+        var updated = snapshot
+        var movedRuns = runs
+        movedRuns[0]["status"] = "awaiting_input"
+        updated["runs"] = movedRuns
+        #expect(lanes.map { boardActivities(in: $0, snapshot: updated).count } == [11, 7, 0, 17, 15])
+        #expect(boardActivities(in: .waiting, snapshot: updated).last?.runID == "run-0")
+    }
+
     @Test func recoveryGroupsInterruptedRunsAndUncertainFollowUps() {
         let snapshot: JSONObject = [
             "conversations": [
@@ -37,6 +58,7 @@ struct BoardTests {
         let linked = recovery.first { $0.id == "queue-linked" }
         #expect(linked?.conversationID == "one")
         #expect(linked?.runID == "finished")
+        #expect(linked?.followUpID == "linked")
         let unlinked = recovery.first { $0.id == "queue-unlinked" }
         #expect(unlinked?.conversationID == "another")
         #expect(unlinked?.runID == nil)

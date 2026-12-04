@@ -16,7 +16,7 @@ The optional browser test uses Node.js, Playwright, and Chromium. With Playwrigh
 
 ## Provider verification
 
-The Codex CLI text profile returned the expected answer on a read-only synthetic task. Codex App Server request handling is covered by offline protocol fixtures. Claude Code streaming is also covered by offline fixtures. A live Claude run against a configured endpoint returned an error before the answer could be verified.
+The Codex CLI text profile returned the expected answer on a read-only synthetic task using the 1.3.0 candidate wheel. Codex App Server request handling and Claude Code streaming are covered by offline protocol fixtures. A previous live Claude run against a configured endpoint returned an error before the answer could be verified.
 
 Grok and Antigravity streaming are covered by offline protocol tests. The Mac and browser workbenches were tested against an isolated Herdr Core 0.1.23 with a local project shell. Both connected, created and stopped a terminal, and disconnected. The Mac app opened an interactive attachment in Terminal. The browser displayed the command for attaching to the same socket.
 
@@ -58,4 +58,6 @@ brew install ben-ranford/tap/interleave
 interleave --version
 ```
 
-On Mac, open `/Applications/Interleave.app` in Finder. Start the Juniper demo, answer a question in the Inbox, and check that the reply appears in the conversation. Resize the window with an inspector open and check that action labels remain readable. On Linux, run `interleave --demo` and open the browser workbench. Test an upgrade with a separate state directory containing an existing conversation and its receipts.
+On Mac, open `/Applications/Interleave.app` in Finder. Start the Juniper demo, answer a question in the Inbox, and check the matching receipt. Start another run and leave its approval pending. Return to the original request, record a decision, then confirm the settled request remains in Inbox history. Resize the window with an inspector open and check the Board columns and action labels. On Linux, run `interleave --demo` and open the browser workbench.
+
+Check an upgrade separately. With the previous release, use a disposable state directory to save a conversation, a decision receipt, a queued follow-up, and a draft. Quit the host before upgrading. Run the upgraded host against the same directory, check that those records survive, and verify the follow-up stays queued. See [Back up and restore a project database](operations.md#back-up-and-restore-a-project-database) for a stopped-host restore drill.

@@ -17,6 +17,50 @@ struct DetailTests {
         #expect(timeline.map(\.text) == ["Read station.json", "Seven records.", "Provider event", "Done."])
         #expect(timeline[1].created == 2.2)
         #expect(timeline[1].author(engine: "Fixture") == "Fixture")
+        #expect(timeline.map(\.surface) == [.operatorMessage, .harnessReply, .hostEvent, .harnessReply])
+    }
+
+    @Test func reviewRequiresTheSamePendingRequestInTheSameProject() {
+        let request: JSONObject = [
+            "id": "request", "run_id": "run", "conversation_id": "conversation",
+            "digest": "original", "status": "pending", "expires": 30,
+        ]
+        let review = RequestReview(request: request, projectID: "project")
+        let now = Date(timeIntervalSince1970: 20)
+        let snapshot: JSONObject = ["project": ["id": "project"], "requests": [request]]
+        #expect(review.isCurrent(in: snapshot, now: now))
+        #expect(!review.isCurrent(in: snapshot, now: Date(timeIntervalSince1970: 30)))
+
+        for update in [
+            ["status": "denied"], ["digest": "revised"], ["run_id": "unrelated"],
+            ["conversation_id": "unrelated"],
+        ] {
+            let current = request.merging(update) { _, new in new }
+            let reloaded: JSONObject = ["project": ["id": "project"], "requests": [current]]
+            #expect(!review.isCurrent(in: reloaded, now: now))
+        }
+        #expect(!review.isCurrent(in: ["project": ["id": "other"], "requests": [request]], now: now))
+    }
+
+    @Test func decisionReceiptsAndFilesKeepTheirActualOwners() {
+        let request: JSONObject = ["id": "request", "run_id": "run"]
+        let snapshot: JSONObject = [
+            "receipts": [
+                ["id": "accepted", "kind": "decision", "request_id": "request", "run_id": "run"],
+                ["id": "other-request", "kind": "decision", "request_id": "other", "run_id": "run"],
+                ["id": "unrelated-run", "kind": "decision", "request_id": "request", "run_id": "other"],
+                ["id": "dispatch", "kind": "dispatch", "request_id": "request", "run_id": "run"],
+                ["id": "finished", "kind": "decision", "request_id": "request", "run_id": "run"],
+            ],
+            "artifacts": [
+                ["id": "working-copy", "path": "station.diff"],
+                ["id": "imported", "path": "station.diff", "conversation_id": "conversation"],
+                ["id": "unrelated", "path": "station.diff", "conversation_id": "other"],
+            ],
+        ]
+        #expect(requestDecisionReceipts(request, in: snapshot).map(\.rowID) == ["accepted", "finished"])
+        #expect(requestEvidenceFiles(in: snapshot, conversationID: "conversation", imported: false).map(\.rowID) == ["working-copy"])
+        #expect(requestEvidenceFiles(in: snapshot, conversationID: "conversation", imported: true).map(\.rowID) == ["imported"])
     }
 
     @Test func testHTMLPreviewKeepsPassiveTextAndDropsActiveContent() {

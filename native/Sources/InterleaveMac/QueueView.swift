@@ -154,6 +154,7 @@ struct DraftEditor: View {
 
 struct QueueView: View {
     let conversationID: String
+    var selectedID: String?
 
     @EnvironmentObject private var host: HostModel
     @Environment(\.dismiss) private var dismiss
@@ -203,7 +204,14 @@ struct QueueView: View {
                 ContentUnavailableView("No queued follow-ups", systemImage: "tray")
                     .frame(maxHeight: .infinity)
             } else {
-                List(rows, id: \.idForDetail) { row in queueRow(row) }
+                ScrollViewReader { scroll in
+                    List(rows, id: \.idForDetail) { row in
+                        queueRow(row).id(row.rowID)
+                    }
+                    .onAppear {
+                        if let selectedID { scroll.scrollTo(selectedID, anchor: .center) }
+                    }
+                }
             }
             HStack {
                 Spacer()
@@ -224,6 +232,7 @@ struct QueueView: View {
         let id = row.text("id")
         let status = row.text("status")
         return VStack(alignment: .leading, spacing: 8) {
+            if id == selectedID { SectionLabel("Selected follow-up") }
             HStack(alignment: .firstTextBaseline) {
                 Text(row.text("text")).font(.body).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)

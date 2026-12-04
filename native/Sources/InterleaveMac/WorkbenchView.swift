@@ -3,7 +3,7 @@ import SwiftUI
 struct WorkbenchView: View {
     let conversationID: String
     let runID: String?
-    var openInbox: (() -> Void)?
+    var openInbox: ((String) -> Void)?
 
     @EnvironmentObject private var host: HostModel
     @EnvironmentObject private var drafts: WorkbenchDrafts
@@ -47,10 +47,7 @@ struct WorkbenchView: View {
     }
 
     private var files: [JSONObject] {
-        let imported = conversation.flag("imported")
-        return host.snapshot.rows("artifacts").filter {
-            imported ? $0.text("conversation_id") == conversationID : $0.text("conversation_id").isEmpty
-        }
+        requestEvidenceFiles(in: host.snapshot, conversationID: conversationID, imported: conversation.flag("imported"))
     }
 
     private var handoffDraft: String {
@@ -140,31 +137,37 @@ struct WorkbenchView: View {
     }
 
     private func mainContent(compact: Bool) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header(compact: compact)
-                if !failure.isEmpty { DetailError(message: failure) }
-                if runs.isEmpty {
-                    Label("No run activity", systemImage: "clock").foregroundStyle(.secondary)
-                }
-                ForEach(runs, id: \.idForDetail) { run in
-                    runTimeline(run, selected: run.text("id") == selectedRun.text("id"))
-                }
-                if !conversation.flag("imported") {
-                    DraftEditor(projectID: host.snapshot.obj("project").text("id"), conversation: conversation)
-                        .id(conversationID)
-                }
-                AdaptiveControls {
-                    Button("View Files", systemImage: "doc") { showFiles() }
-                    Button("Open Receipts", systemImage: "doc.text.magnifyingglass") { panel = .receipts }
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header(compact: compact)
+                    if !failure.isEmpty { DetailError(message: failure) }
+                    if runs.isEmpty {
+                        Label("No run activity", systemImage: "clock").foregroundStyle(.secondary)
+                    }
+                    ForEach(runs, id: \.idForDetail) { run in
+                        runTimeline(run, selected: run.text("id") == selectedRun.text("id"))
+                            .id(run.rowID)
+                    }
                     if !conversation.flag("imported") {
-                        Button("Open Queue", systemImage: "text.line.first.and.arrowtriangle.forward") { panel = .queue }
+                        DraftEditor(projectID: host.snapshot.obj("project").text("id"), conversation: conversation)
+                            .id(conversationID)
+                    }
+                    AdaptiveControls {
+                        Button("View Files", systemImage: "doc") { showFiles() }
+                        Button("Open Receipts", systemImage: "doc.text.magnifyingglass") { panel = .receipts }
+                        if !conversation.flag("imported") {
+                            Button("Open Queue", systemImage: "text.line.first.and.arrowtriangle.forward") { panel = .queue }
+                        }
                     }
                 }
+                .padding(24)
+                .frame(maxWidth: 940, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .padding(24)
-            .frame(maxWidth: 940, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .onAppear {
+                if let runID, runs.count > 1 { scroll.scrollTo(runID, anchor: .top) }
+            }
         }
         .background(.background)
     }
@@ -248,7 +251,7 @@ struct WorkbenchView: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .detailCard()
+                .detailCard(background: event.surface.color(in: scheme))
             }
             ForEach(requests, id: \.idForDetail) { request in
                 VStack(alignment: .leading, spacing: 8) {
@@ -258,11 +261,11 @@ struct WorkbenchView: View {
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                    HStack(spacing: 8) {
-                        StatusPill(nativeStatus(request.text("status")), tint: nativeStatusColor(request.text("status")))
-                        Spacer(minLength: 0)
-                        if let openInbox, request.text("status") == "pending" {
-                            Button("Open Inbox", action: openInbox)
+                    AdaptiveControls {
+                        let state = requestState(request)
+                        StatusPill(nativeStatus(state), tint: nativeStatusColor(state))
+                        if let openInbox {
+                            Button("Open Request in Inbox") { openInbox(request.rowID) }
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
@@ -353,9 +356,17 @@ struct WorkbenchEvent: Identifiable {
     var text: String
     let created: TimeInterval
 
+    var surface: TimelineSurface {
+        switch kind {
+        case "user", "prompt": .operatorMessage
+        case "message": .harnessReply
+        default: .hostEvent
+        }
+    }
+
     func author(engine: String) -> String {
         switch kind {
-        case "user": "You"
+        case "user", "prompt": "You"
         case "message": engine
         case "question": "Question"
         case "approval": "Approval request"
@@ -384,7 +395,23 @@ struct WorkbenchEvent: Identifiable {
     }
 }
 
-private struct ReceiptView: View {
+enum TimelineSurface {
+    case operatorMessage, harnessReply, hostEvent
+
+    func color(in scheme: ColorScheme) -> Color {
+        switch (self, scheme) {
+        case (.operatorMessage, .light): Color(red: 236/255, green: 234/255, blue: 1)
+        case (.harnessReply, .light): Color(red: 251/255, green: 250/255, blue: 252/255)
+        case (.hostEvent, .light): Color(red: 243/255, green: 242/255, blue: 245/255)
+        case (.operatorMessage, .dark): Color(red: 48/255, green: 45/255, blue: 68/255)
+        case (.harnessReply, .dark): Color(red: 37/255, green: 36/255, blue: 44/255)
+        case (.hostEvent, .dark): Color(red: 31/255, green: 30/255, blue: 36/255)
+        @unknown default: Color(nsColor: .controlBackgroundColor)
+        }
+    }
+}
+
+struct ReceiptView: View {
     let rows: [JSONObject]
     @Environment(\.dismiss) private var dismiss
 
