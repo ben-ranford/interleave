@@ -23,6 +23,34 @@ struct BoardTests {
         #expect(boardActivities(in: .waiting, snapshot: updated).last?.runID == "run-0")
     }
 
+    @Test func boardReturnPreservesEachLanePositionAndRefocusesTheSelectedRun() {
+        let runs: [JSONObject] = [
+            ["id": "old-run", "status": "running"], ["id": "selected", "status": "running"],
+            ["id": "other", "status": "awaiting_input"],
+        ]
+        var presentation = BoardPresentation(leadingLane: .running,
+                                             topCardIDs: [.running: "run-old-run", .waiting: "run-other"],
+                                             selectedID: "run-selected", returnFromLane: .running)
+        func groups(_ runs: [JSONObject]) -> [(BoardLane, [BoardActivity])] {
+            BoardLane.allCases.map { ($0, boardActivities(in: $0, snapshot: ["runs": runs])) }
+        }
+
+        #expect(presentation.restoreSelection(in: groups(runs)) == "run-selected")
+        #expect(presentation.topCardIDs == [.running: "run-old-run", .waiting: "run-other"])
+        #expect(presentation.leadingLane == .running)
+        #expect(presentation.restoreSelection(in: groups(runs)) == nil)
+
+        var updated = runs
+        updated[1]["status"] = "awaiting_input"
+        presentation.returnFromLane = .running
+        #expect(presentation.restoreSelection(in: groups(updated)) == "run-selected")
+        #expect(presentation.leadingLane == .waiting)
+        #expect(presentation.topCardIDs == [.running: "run-old-run", .waiting: "run-selected"])
+
+        presentation.returnFromLane = .waiting
+        #expect(presentation.restoreSelection(in: groups([])) == nil)
+    }
+
     @Test func recoveryGroupsInterruptedRunsAndUncertainFollowUps() {
         let snapshot: JSONObject = [
             "conversations": [

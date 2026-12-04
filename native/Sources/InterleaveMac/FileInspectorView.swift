@@ -206,12 +206,17 @@ struct FileInspectorView: View {
         failure = ""
         guard let path = requested.path else { return }
         do {
+            guard let listing = files.first(where: { $0.text("path") == path }) else {
+                throw HostError.unavailable("This file is no longer listed. Close and reopen Files.")
+            }
+            let source = FilePreviewSource(listing)
             while host.busy {
                 try await Task.sleep(for: .milliseconds(40))
             }
             try Task.checkCancellation()
             let item = try await host.command("artifact_read", ["path": path, "page": requested.page])
             guard !Task.isCancelled, requested == location else { return }
+            try source.validate(item)
             artifact = item
             image = previewImage(item)
         } catch {
@@ -280,6 +285,22 @@ struct FilePreviewLocation: Equatable {
     }
 }
 
+struct FilePreviewSource {
+    let path: String
+    let conversationID: String
+
+    init(_ listing: JSONObject) {
+        path = listing.text("path")
+        conversationID = listing.text("conversation_id")
+    }
+
+    func validate(_ result: JSONObject) throws {
+        guard !path.isEmpty, result.text("path") == path, result.text("conversation_id") == conversationID else {
+            throw HostError.unavailable("This file no longer matches the listed path and source.")
+        }
+    }
+}
+
 private struct FileEditor: View {
     let artifact: JSONObject
     let onSave: (JSONObject) -> Void
@@ -343,6 +364,7 @@ private struct FileEditor: View {
     private func compare() async {
         do {
             let latest = try await host.command("artifact_read", ["path": path])
+            try FilePreviewSource(artifact).validate(latest)
             if latest.text("revision") != baseRevision {
                 notice = ""
                 current = latest
@@ -376,8 +398,14 @@ private struct FileEditor: View {
             updated["text"] = text
             updated["revision"] = receipt.text("revision")
             updated.removeValue(forKey: "diff")
-            let refreshed = try? await host.command("artifact_read", ["path": path])
-            onSave(refreshed ?? updated)
+            do {
+                let refreshed = try await host.command("artifact_read", ["path": path])
+                try FilePreviewSource(artifact).validate(refreshed)
+                updated = refreshed
+            } catch {
+                // The save receipt and submitted text still describe the working-copy write.
+            }
+            onSave(updated)
             dismiss()
         }
     }

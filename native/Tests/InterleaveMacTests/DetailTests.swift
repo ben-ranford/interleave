@@ -197,6 +197,26 @@ struct DetailTests {
         #expect(FilePreviewLocation(requestedPath: nil, files: []) == .init(path: nil, page: 1))
     }
 
+    @Test func filePreviewRequiresBothTheListedPathAndItsActualSource() throws {
+        let workingCopy: JSONObject = ["path": "station.diff", "text": "current working copy"]
+        let archived: JSONObject = [
+            "path": "station.diff", "text": "archived copy", "conversation_id": "archive"
+        ]
+        let currentSource = FilePreviewSource(workingCopy)
+        let archiveSource = FilePreviewSource(archived)
+
+        try currentSource.validate(workingCopy)
+        try archiveSource.validate(archived)
+        #expect(throws: HostError.self) { try currentSource.validate(archived) }
+        #expect(throws: HostError.self) { try archiveSource.validate(workingCopy) }
+        #expect(throws: HostError.self) {
+            try archiveSource.validate(["path": "other.diff", "conversation_id": "archive"])
+        }
+        #expect(throws: HostError.self) {
+            try archiveSource.validate(["path": "station.diff", "conversation_id": "unrelated"])
+        }
+    }
+
     @Test func testArchiveEncodingPreservesUnicodeInHostSizedASCII() throws {
         let archive = """
         {"format":"interleave-archive-v1","conversations":[{"title":"澳洲 ○ 😀","events":[]}],"artifacts":[]}

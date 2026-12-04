@@ -4,7 +4,21 @@ struct BoardPresentation {
     var engine = ""
     var status: BoardLane?
     var leadingLane: BoardLane?
+    var topCardIDs: [BoardLane: String] = [:]
     var selectedID: String?
+    var returnFromLane: BoardLane?
+
+    mutating func restoreSelection(in lanes: [(BoardLane, [BoardActivity])]) -> String? {
+        guard let previousLane = returnFromLane else { return nil }
+        returnFromLane = nil
+        guard let selectedID,
+              let lane = lanes.first(where: { $0.1.contains { $0.id == selectedID } })?.0 else { return nil }
+        if lane != previousLane {
+            leadingLane = lane
+            topCardIDs[lane] = selectedID
+        }
+        return selectedID
+    }
 }
 
 struct BoardView: View {
@@ -15,6 +29,7 @@ struct BoardView: View {
     let newRun: () -> Void
     @State private var showingHerdr = false
     @State private var followUp: BoardActivity?
+    @FocusState private var focusedCardID: String?
 
     private let minimumLaneWidth: CGFloat = 164
     private let laneSpacing: CGFloat = 10
@@ -37,7 +52,8 @@ struct BoardView: View {
             let availableWidth = geometry.size.width - 40
             let gaps = laneSpacing * CGFloat(lanes.count - 1)
             let laneWidth = max(minimumLaneWidth, (availableWidth - gaps) / CGFloat(lanes.count))
-            let selected = groups.lazy.flatMap { $0.1 }.first { $0.id == presentation.selectedID }
+            let selectedLane = groups.first { $0.1.contains { $0.id == presentation.selectedID } }
+            let selected = selectedLane?.1.first { $0.id == presentation.selectedID }
             VStack(alignment: .leading, spacing: 12) {
                 ScreenHeading("Board", subtitle: "")
                 filters(showLaneMenu: minimumLaneWidth * CGFloat(lanes.count) + gaps > availableWidth)
@@ -59,8 +75,8 @@ struct BoardView: View {
                 }
                 .scrollPosition(id: $presentation.leadingLane, anchor: .leading)
                 .accessibilityLabel("Board lanes")
-                if let selected {
-                    selectionDetails(selected)
+                if let selected, let lane = selectedLane?.0 {
+                    selectionDetails(selected, in: lane)
                 }
                 HStack {
                     Label("Herdr sessions", systemImage: "terminal")
@@ -71,6 +87,12 @@ struct BoardView: View {
                 .detailCard(padding: 8)
             }
             .padding(20)
+            .task {
+                if let restoredID = presentation.restoreSelection(in: groups) {
+                    await Task.yield()
+                    focusedCardID = restoredID
+                }
+            }
         }
         .sheet(isPresented: $showingHerdr) {
             herdrSessionSheet
@@ -150,17 +172,25 @@ struct BoardView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .focused($focusedCardID, equals: entry.id)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                         .accessibilityIdentifier("board-" + entry.id)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(2)
             }
+            .scrollPosition(id: Binding(
+                get: { presentation.topCardIDs[lane] },
+                set: { id in
+                    if let id { presentation.topCardIDs[lane] = id }
+                }
+            ), anchor: .top)
         }
         .detailCard(background: Color(nsColor: .underPageBackgroundColor), padding: 7)
     }
 
-    private func selectionDetails(_ entry: BoardActivity) -> some View {
+    private func selectionDetails(_ entry: BoardActivity, in lane: BoardLane) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 SectionLabel(entry.followUpID == nil ? "Selected run" : "Selected follow-up")
@@ -175,6 +205,7 @@ struct BoardView: View {
                 if entry.followUpID != nil {
                     followUp = entry
                 } else {
+                    presentation.returnFromLane = lane
                     openConversation(entry.conversationID, entry.runID)
                 }
             }
