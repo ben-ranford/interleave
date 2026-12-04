@@ -14,13 +14,27 @@ struct MacSettings: View {
 
     private var projectOpen: Bool { !host.snapshot.obj("project").rowID.isEmpty }
     private var connected: Bool { host.phase == "online" }
-    private var observed: JSONObject { host.snapshot.obj("observed_terminal") }
     private var engines: [JSONObject] { host.snapshot.rows("engines") }
 
     var body: some View {
         Form {
             ScreenHeading("Settings", subtitle: "")
                 .listRowBackground(Color.clear)
+
+            Section("Coding harnesses") {
+                HarnessSetupView()
+                if engines.isEmpty {
+                    Text("Open a workspace to see which engines are available.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(engines, id: \.rowID) { engine in
+                    engineRow(engine)
+                }
+            }
+
+            Section("Herdr sessions") {
+                HerdrSessionsView()
+            }
 
             Section("Local host") {
                 LabeledContent {
@@ -58,29 +72,6 @@ struct MacSettings: View {
                     Text("Host changes apply the next time you open a workspace.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                }
-            }
-
-            Section("Managed engines") {
-                if engines.isEmpty {
-                    Text("Open a workspace to see which engines are available.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(engines, id: \.rowID) { engine in
-                    engineRow(engine)
-                }
-            }
-
-            Section("Herdr observation") {
-                Text("View the status of a terminal in this project. Use Herdr to enter commands.")
-                    .foregroundStyle(.secondary)
-                TextField("Socket path", text: $host.herdrSocketPath, prompt: Text("/absolute/path/to/herdr.sock"))
-                TextField("Terminal ID", text: $host.herdrTerminalID, prompt: Text("t7"))
-                Text("Enter both values to observe a terminal. Clear both to stop. Changes apply when you open a project.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                if !observed.isEmpty {
-                    HerdrCard(observed: observed, online: connected && host.snapshot.obj("project").flag("available"))
                 }
             }
 

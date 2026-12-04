@@ -62,8 +62,9 @@ fi
 swift build --package-path "$package" --configuration release "$@" --product InterleaveMac
 binary_dir=$(swift build --package-path "$package" --configuration release "$@" --show-bin-path)
 bundle="$staging/Interleave.app"
-mkdir -p "$bundle/Contents/MacOS"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 install -m 755 "$binary_dir/InterleaveMac" "$bundle/Contents/MacOS/InterleaveMac"
+install -m 644 "$package/Resources/Interleave.icns" "$bundle/Contents/Resources/Interleave.icns"
 
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -74,6 +75,8 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
     <string>Interleave</string>
     <key>CFBundleExecutable</key>
     <string>InterleaveMac</string>
+    <key>CFBundleIconFile</key>
+    <string>Interleave.icns</string>
     <key>CFBundleIdentifier</key>
     <string>com.github.ben-ranford.interleave</string>
     <key>CFBundleName</key>

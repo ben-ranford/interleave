@@ -35,17 +35,16 @@ On first launch, the Mac app offers an offline demo or a local project. Choose *
 
 Use `interleave --demo --no-browser` to print the browser launch URL. Press Ctrl+C in the terminal to stop the host.
 
-## Open a project
+## Start an Interleave run
 
-Choose **Open Project…** in the Mac app, or start the browser workbench with `interleave --project /path/to/project`. Review the engine, account, and model before you start a run.
+1. Choose **Open Project…** in the Mac app, or run `interleave --project /path/to/project` for the browser workbench.
+2. Set up Codex, Claude Code, Grok, or Google Antigravity. Check its status under **Settings → Coding harnesses** on Mac or under the **Engine** picker in the browser. [Engine setup](docs/operations.md#choose-an-engine)
+3. Choose **New Run…**, select the engine, and enter your task. On Mac, use **Review Destination** to check the account and model before you send it. In the browser, check them next to the **Engine** picker.
+4. Open a run from **Board** to read its conversation, stop it, or queue a follow-up. Answer questions and review approvals in **Inbox**.
 
-Interleave supports Codex, Claude Code, Grok via xAI, and Google Antigravity. The Board can display read-only status from a local Herdr Core terminal. To enable it on Mac, enter the socket path and terminal ID in Settings before opening the project. Git adds diffs against your local index.
+## Work in a Herdr terminal
 
-For engines configured in your shell, quit Interleave and start the Mac app from that shell:
-
-```sh
-/Applications/Interleave.app/Contents/MacOS/InterleaveMac
-```
+If you already use Herdr Core, open the project and choose **Board → Connect Herdr** to find its terminals. Use **New Terminal** to start a shell in the project, or attach to a terminal already on the list. Run your harness from the attached terminal. [Herdr setup and session controls](docs/operations.md#manage-herdr-terminals)
 
 ## Build from source
 

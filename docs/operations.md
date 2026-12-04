@@ -2,13 +2,21 @@
 
 ## Choose an engine
 
-Set up the provider on the host. For CLI profiles, install the CLI separately and put it on the host's `PATH`. The engine picker shows setup information and the route before dispatch. A provider account and working connection are required for a live run.
+Configure the provider on the machine running Interleave. For CLI profiles, install the program and make sure your shell can find it. In the Mac app, open a project and check **Settings → Coding harnesses** for setup details and readiness.
+
+If your configuration uses shell environment variables or a custom `PATH`, quit Interleave and start the app directly from that shell.
+
+```sh
+/Applications/Interleave.app/Contents/MacOS/InterleaveMac
+```
+
+Reopen the project, choose **New Run…**, and select the engine. On Mac, **Review Destination** shows the account and model for your task. In the browser, check them next to the **Engine** picker. To change the account, change the provider login or configuration, restart Interleave, and check the destination again.
 
 | Engine profile | Host setup | Available operations |
 | --- | --- | --- |
 | Offline fixtures | Run with `--demo`. | Simulate concurrent questions and one-time approval decisions. The proposed write is simulated. |
 | Codex CLI | Install `codex` and configure your account with its login command. | Start bounded text turns via the CLI. |
-| Codex App Server | Set `OPENAI_API_KEY` in the process environment, or set `INTERLEAVE_CODEX_HOME` to an existing absolute path for a dedicated, authenticated profile. The dedicated profile takes precedence. | Start bounded text turns and answer supported structured questions. Decline provider approval requests. |
+| Codex App Server | Install `codex`. Set `OPENAI_API_KEY` in the process environment, or set `INTERLEAVE_CODEX_HOME` to an existing absolute path for a dedicated, authenticated profile. The dedicated profile takes precedence. | Start bounded text turns and answer supported structured questions. Decline provider approval requests. |
 | Claude Code | Install `claude`. Provide `ANTHROPIC_API_KEY`, an absolute executable path in `INTERLEAVE_ANTHROPIC_KEY_HELPER`, or a trusted settings file in `INTERLEAVE_CLAUDE_SETTINGS`. The settings file takes precedence. | Start bounded text turns via the restricted API-key profile. |
 | Grok | Set `XAI_API_KEY`. To select a different xAI model, set `INTERLEAVE_GROK_MODEL`. The default is `grok-4.7`. | Start bounded text turns via the xAI Responses API. |
 | Google Antigravity | Install `google-antigravity==0.1.24` in a separate Python environment. Set `INTERLEAVE_ANTIGRAVITY_PYTHON` to its absolute interpreter path and set `GEMINI_API_KEY`. | Start bounded text turns via the Antigravity Python SDK with tools and subagents disabled. |
@@ -26,20 +34,25 @@ interleave --project /path/to/project
 
 Grok and Antigravity receive the task text and any excerpts you explicitly select for handoff. Both profiles run with tools disabled. Keep provider keys in the host environment. Provider services handle submitted text under their respective data policies. [xAI Responses API](https://docs.grok.com/developers/rest-api-reference/inference/responses) · [Google Antigravity SDK](https://antigravity.google/docs/sdk/tools/)
 
-The host opens one project per process. Use another host process to open another project. The browser opens to a numeric loopback address with a per-launch secret. Keep that launch URL private. Interleave is intended for one local operator. Remote access, multiple operator accounts, and attaching to existing provider processes are outside its current scope.
+The host opens one project per process. Use another host process to open another project. The browser opens to a numeric loopback address with a per-launch secret. Keep that launch URL private. Interleave supports one local operator.
 
-## Observe a Herdr terminal
+## Manage Interleave runs
 
-To observe an existing local [Herdr Core](https://herdr.dev/core/) terminal, pass its socket path and terminal ID when you start the workbench.
+- Open a run from **Board** to read its conversation in **Workbench**. Choose **Stop Run** to stop its current turn.
+- Go to **Inbox** to answer questions and review approvals. If you need to confirm delivery, open **Receipts** from the conversation.
+- Save a draft in the conversation or use **Queue Follow-up** to prepare another turn. Open **Queue** and choose **Review Dispatch** to send a queued task.
+- In a finished conversation, use **Switch Engine** to choose another engine and review the text and excerpts it will receive.
 
-```sh
-interleave --project /path/to/project \
-  --herdr-socket /path/to/default.sock --herdr-terminal t7
-```
+## Manage Herdr terminals
 
-Use the absolute socket path for your running core and the terminal ID shown by `hc`. Herdr's [endpoint rules](https://github.com/herdrdev/herdr-core/blob/master/docs/security.md#state-and-endpoints) explain where the core creates its socket. Both the socket and the connected core must belong to your account. The start directory and any live foreground directory must resolve inside the selected project.
+Use Herdr to work with an interactive harness through a terminal. Interleave lists local Herdr terminals whose working directories are inside the open project. Existing harnesses appear in the list if they already run inside such a terminal. To move work from another terminal into Herdr, run the harness in a new Herdr terminal and use the harness’s own resume command if it supports one. [Herdr Core](https://herdr.dev/core/)
 
-Open **Board** to see the terminal's lifecycle and the program's reported status. A blocked program may indicate a question, permission request, or authentication step. Respond using Herdr. Interleave reads only the selected terminal's metadata, keeps terminal text and credentials out of the workbench, and does not include the observation in session exports. Stop the workbench and launch it without the Herdr flags to remove the observation.
+1. Start Herdr Core with `hc server start` if it is stopped.
+2. In Interleave, open your project and go to **Board → Connect Herdr**. The default socket is used automatically. To use a custom socket, enter its absolute path in the socket field. The core must run under the same account as Interleave. [Herdr endpoint locations](https://github.com/herdrdev/herdr-core/blob/master/docs/security.md#state-and-endpoints)
+3. Choose a listed terminal or click **New Terminal** to start a shell in the project. On Mac, choose **Open in Terminal**, or use **Copy Attach Command** to open it in your preferred terminal app. In the browser workbench, click **Attach…** and run the displayed command. Start your harness in the attached shell, for example with `codex` or `claude`.
+4. Reply to any questions and approvals inside the attached terminal. Press **Control–Backslash** to detach and leave the harness running.
+
+Use **Stop Terminal…** to end a Herdr terminal and the programs running in it. If the terminal has dependent child sessions, or the core has remote machines configured, stop it in Herdr where you can review those sessions. **Disconnect Herdr** removes the list from Interleave and leaves the terminals running. Terminal input and output stay in Herdr and are omitted from Interleave archives.
 
 ## Recover after a restart
 

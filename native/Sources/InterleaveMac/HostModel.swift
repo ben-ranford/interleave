@@ -12,8 +12,6 @@ final class HostModel: ObservableObject {
     @Published var hostExecutable: URL? {
         didSet { preferences.set(hostExecutable?.path, forKey: "HostExecutable") }
     }
-    @Published var herdrSocketPath = ""
-    @Published var herdrTerminalID = ""
 
     var resolvedHostExecutable: URL? {
         if let hostExecutable {
@@ -183,9 +181,9 @@ final class HostModel: ObservableObject {
             guard current == generation else { return }
             switch receipt.text("status") {
             case "committed":
-                guard receipt["result"] is JSONObject else { throw HostError.invalidResponse }
+                guard let result = receipt["result"] as? JSONObject else { throw HostError.invalidResponse }
                 try storePending(nil)
-                errorMessage = nil
+                errorMessage = result.text("status") == "uncertain" ? result.text("detail") : nil
             case "unknown":
                 retryAllowed = true
                 errorMessage = nil
@@ -226,13 +224,6 @@ final class HostModel: ObservableObject {
             arguments.append("--demo")
         case .project(let directory):
             arguments += ["--project", directory.path]
-            if !herdrSocketPath.isEmpty || !herdrTerminalID.isEmpty {
-                guard herdrSocketPath.hasPrefix("/"), !herdrTerminalID.isEmpty else {
-                    failLaunch("Enter both an absolute Herdr socket path and a terminal ID in Settings.")
-                    return
-                }
-                arguments += ["--herdr-socket", herdrSocketPath, "--herdr-terminal", herdrTerminalID]
-            }
         }
         var childEnvironment = environment
         let standardPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -326,7 +317,7 @@ final class HostModel: ObservableObject {
             guard current == generation else { throw CancellationError() }
             try ingest(reply.state)
             if changesState { try storePending(nil) }
-            errorMessage = nil
+            errorMessage = reply.result.text("status") == "uncertain" ? reply.result.text("detail") : nil
             return reply.result
         } catch {
             guard current == generation else { throw CancellationError() }

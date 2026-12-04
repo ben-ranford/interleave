@@ -3,6 +3,7 @@ import SwiftUI
 struct BoardView: View {
     @EnvironmentObject private var host: HostModel
     let openConversation: (String, String?) -> Void
+    let chooseProject: () -> Void
     let newRun: () -> Void
     @State private var engine = ""
     @State private var status: BoardLane?
@@ -41,6 +42,17 @@ struct BoardView: View {
         let grouped = groups.map { ($0, boardActivities(in: $0, snapshot: host.snapshot, engine: engine)) }
         return VStack(alignment: .leading, spacing: 17) {
             ScreenHeading("Board", subtitle: "")
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    HerdrSessionsView()
+                    if host.isDemoWorkspace {
+                        Button("Open Project…", action: chooseProject)
+                    }
+                }
+                .padding(6)
+            } label: {
+                Label("Herdr sessions", systemImage: "terminal")
+            }
             filters
             if grouped.allSatisfy({ $0.1.isEmpty }) {
                 ContentUnavailableView {

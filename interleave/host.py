@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from . import artifacts, engines
 from .fixtures import FIXTURE_ENGINES, run_fixture
-from .herdr import HerdrObserver
+from .herdr import HerdrObserver, HerdrSessions, default_endpoint
 from .pdf_preview import MAX_PDF_PAGE, pdf_preview_fields
 from .store import Database
 
@@ -61,7 +61,7 @@ def selection(body, key, *, limit=30):
 
 
 class Workbench:
-    def __init__(self, project: Path, database: Path, *, offline=False, clock=time.time, herdr=None):
+    def __init__(self, project: Path, database: Path, *, offline=False, clock=time.time, herdr=None, herdr_socket=None):
         self.project_input = project.absolute()
         self.project = project.resolve(strict=True)
         if not self.project.is_dir():
@@ -69,6 +69,9 @@ class Workbench:
         project_stat = self.project.stat()
         self.project_identity = (project_stat.st_dev, project_stat.st_ino)
         self.herdr = HerdrObserver(*herdr, self.project, self.project_identity) if herdr and not offline else None
+        self.herdr_sessions = (
+            HerdrSessions(herdr_socket, self.project, self.project_identity) if herdr_socket and not offline else None
+        )
         self.clock = clock
         self.offline = offline
         self.condition = threading.Condition(threading.RLock())
@@ -112,6 +115,8 @@ class Workbench:
             "delete": self._delete,
             "reconcile": self._reconcile,
             "operation_status": self._operation_status,
+            "herdr_connect": self._herdr_connect,
+            "herdr_disconnect": self._herdr_disconnect,
         }
 
     def __enter__(self):
@@ -191,7 +196,16 @@ class Workbench:
 
     def state(self):
         observed = self.herdr.snapshot() if self.herdr else None
+        connection = self.herdr_sessions
+        sessions = connection.snapshot() if connection else None
         with self.condition:
+            if connection is not self.herdr_sessions:
+                connection = self.herdr_sessions
+                sessions = connection.snapshot() if connection else None
+            if sessions is None:
+                sessions = {"state": "disconnected", "sessions": []}
+                if self.offline:
+                    sessions["enabled"] = False
             imported = self._rows("SELECT path, body, conversation_id FROM imported_artifacts ORDER BY path")
             imported = [dict(path=item["path"], kind=json.loads(item["body"])["kind"], imported=True,
                              conversation_id=item["conversation_id"]) for item in imported]
@@ -210,6 +224,9 @@ class Workbench:
                 project_available = False
                 if observed:
                     observed = {"terminal": observed["terminal"], "state": "unavailable"}
+                if connection:
+                    sessions = {"state": "unavailable", "connection_id": connection.connection_id,
+                                "sessions": [], "detail": "Reopen the workbench to verify the selected project."}
             return {
                 "cursor": int(self.db.execute("SELECT value FROM metadata WHERE key = 'cursor'").fetchone()[0]),
                 "project": {
@@ -217,6 +234,7 @@ class Workbench:
                     "available": project_available,
                 },
                 "observed_terminal": observed,
+                "herdr_sessions": sessions,
                 "engines": self._available_engines(),
                 "conversations": self._rows("SELECT * FROM conversations ORDER BY created, rowid"),
                 "runs": self._rows("SELECT * FROM runs ORDER BY created, rowid"),
@@ -232,7 +250,8 @@ class Workbench:
             raise CommandError("Send a command object.")
         action = required_text(body, "action", limit=40)
         handler = self.handlers.get(action)
-        if handler is None:
+        changes_herdr_terminal = action in ("herdr_start", "herdr_stop")
+        if handler is None and not changes_herdr_terminal:
             raise CommandError("This command is unavailable.", 404)
         if action == "artifact_read":
             result, _, _ = handler(body)
@@ -244,12 +263,14 @@ class Workbench:
         op_id = required_text(body, "op_id", limit=128)
         signature = digest(body)
         with self.condition:
+            prior = self.db.execute("SELECT * FROM operations WHERE id = ?", (op_id,)).fetchone()
+            if prior is not None:
+                if prior["digest"] != signature:
+                    raise CommandError("This operation was already used for another command.", 409)
+                return json.loads(prior["result"])
+            if changes_herdr_terminal:
+                return self._herdr_change(body, op_id, signature)
             with self.db:
-                prior = self.db.execute("SELECT * FROM operations WHERE id = ?", (op_id,)).fetchone()
-                if prior is not None:
-                    if prior["digest"] != signature:
-                        raise CommandError("This operation was already used for another command.", 409)
-                    return json.loads(prior["result"])
                 result, conversation_id, effect = handler(body)
                 self.db.execute(
                     "INSERT INTO operations VALUES (?, ?, ?, ?)",
@@ -259,6 +280,56 @@ class Workbench:
             if effect is not None:
                 effect()
             self.condition.notify_all()
+        return result
+
+    def _herdr_connect(self, body):
+        if self.offline:
+            raise CommandError("Open a project to connect Herdr.", 409)
+        path = required_text(body, "socket", limit=4096, blank=True) if "socket" in body else ""
+        try:
+            endpoint = Path(path) if path else default_endpoint()
+            self.herdr_sessions = HerdrSessions(endpoint, self.project, self.project_identity)
+        except ValueError as exc:
+            raise CommandError(str(exc), 409) from exc
+        except OSError as exc:
+            raise CommandError("Could not connect to Herdr. Run hc server start or check the socket path.", 409) from exc
+        return {"state": "connected", "connection_id": self.herdr_sessions.connection_id}, None, None
+
+    def _herdr_connection(self, body):
+        identifier = required_text(body, "connection_id", limit=64)
+        if self.herdr_sessions is None or self.herdr_sessions.connection_id != identifier:
+            raise CommandError("The Herdr connection changed. Refresh the session list.", 409)
+        return self.herdr_sessions
+
+    def _herdr_disconnect(self, body):
+        self._herdr_connection(body)
+        self.herdr_sessions = None
+        return {"state": "disconnected"}, None, None
+
+    def _herdr_change(self, body, op_id, signature):
+        connection = self._herdr_connection(body)
+        terminal, created = None, None
+        if body["action"] == "herdr_stop":
+            terminal = required_text(body, "terminal", limit=8)
+            created = required_text(body, "created_ms", limit=20)
+        # Commit a marker before sending anything that can change a Herdr terminal.
+        # A dropped reply or a host restart must never replay a start or stop.
+        def reserve():
+            result = {"status": "uncertain", "detail": "Herdr did not confirm the change. Check the session list."}
+            with self.db:
+                self.db.execute("INSERT INTO operations VALUES (?, ?, NULL, ?)", (op_id, signature, encoded(result)))
+                self._tick()
+            return result
+
+        try:
+            result = connection.change(terminal, created, reserve)
+        except ValueError as exc:
+            raise CommandError(str(exc), 409) from exc
+        except OSError as exc:
+            raise CommandError("The Herdr socket is unavailable. Check that Herdr Core is running.", 409) from exc
+        with self.db:
+            self.db.execute("UPDATE operations SET result = ? WHERE id = ?", (encoded(result), op_id))
+        self.condition.notify_all()
         return result
 
     def _operation_status(self, body):

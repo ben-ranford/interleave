@@ -291,7 +291,7 @@ private struct AppShell: View {
                     startRequested = true
                 }
             case .board:
-                BoardView(openConversation: showConversation) {
+                BoardView(openConversation: showConversation, chooseProject: chooseProject) {
                     startRequested = true
                 }
             case .workbench:
@@ -330,8 +330,9 @@ private struct AppShell: View {
             chooseProject: chooseProject,
             reconnect: host.reconnect,
             openSettings: { destination = .settings },
-            finish: finishGettingStarted,
-            startDemoRun: { startRequested = true }
+            finish: { finishGettingStarted() },
+            startRun: { startRequested = true },
+            openBoard: { finishGettingStarted(at: .board) }
         )
     }
 
@@ -488,11 +489,11 @@ private struct AppShell: View {
         destination = .workbench
     }
 
-    private func finishGettingStarted() {
+    private func finishGettingStarted(at target: Destination = .inbox) {
         UserDefaults.standard.set(true, forKey: GettingStartedStep.finishedKey)
         showingGettingStarted = false
         query = ""
-        destination = .inbox
+        destination = target
     }
 
     private func openDemo() {

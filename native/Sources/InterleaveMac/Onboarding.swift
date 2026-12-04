@@ -36,7 +36,8 @@ struct GettingStartedView: View {
     let reconnect: () -> Void
     let openSettings: () -> Void
     let finish: () -> Void
-    let startDemoRun: () -> Void
+    let startRun: () -> Void
+    let openBoard: () -> Void
     @AccessibilityFocusState private var headingFocused: Bool
 
     var body: some View {
@@ -54,7 +55,7 @@ struct GettingStartedView: View {
                     if step != .orientation || isDemo {
                         Text(step == .orientation
                              ? "Juniper uses sample files and runs offline."
-                             : "Follow agent runs and answer requests from one workspace.")
+                             : "Open a project to start an engine run or connect to local Herdr terminals.")
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -91,10 +92,10 @@ struct GettingStartedView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 12) {
-                option("Try Offline Demo", detail: "Use sample files. No account needed.",
-                       symbol: "play.circle", action: openDemo, prominent: true)
-                option("Open Project…", detail: "Choose a folder and review what Interleave can access.",
-                       symbol: "folder", action: chooseProject)
+                option("Open Project…", detail: "Choose the folder where you work with your agents.",
+                       symbol: "folder", action: chooseProject, prominent: true)
+                option("Try Offline Demo", detail: "Practice on sample files. No account needed.",
+                       symbol: "play.circle", action: openDemo)
             }
             .disabled(step == .connecting)
             Button("Skip Setup", action: finish)
@@ -105,22 +106,34 @@ struct GettingStartedView: View {
     private var orientation: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 12) {
-                feature("Inbox", detail: "Reply to questions and review approvals.", symbol: "tray")
-                feature("Board", detail: "See which runs are active or need input.", symbol: "rectangle.split.2x2")
-                feature("Workbench", detail: "Read a conversation and inspect its files.", symbol: "rectangle.split.3x1")
+                if !isDemo {
+                    feature("Start a run", detail: "Use New Run to pick an engine. Review the account and model before you send a task.",
+                            symbol: "square.and.pencil")
+                    feature("Connect Herdr", detail: "Open Board and choose Connect Herdr to find terminals in this project.",
+                            symbol: "terminal")
+                }
+                feature("Inbox", detail: "Reply to questions and review approvals from Interleave runs.", symbol: "tray")
+                feature("Workbench", detail: "Open a run from Board to read it, stop it, or queue a follow-up.",
+                        symbol: "rectangle.split.3x1")
             }
             Divider()
             AdaptiveControls {
                 if isDemo {
-                    Button("Start a Demo Run…", action: startDemoRun)
+                    Button("Start a Demo Run…", action: startRun)
                         .buttonStyle(.borderedProminent)
                         .disabled(!canStart)
                     Button("Open Inbox", action: finish)
                         .buttonStyle(.bordered)
                 } else {
-                    Button("Open Inbox", action: finish)
-                        .buttonStyle(.borderedProminent)
-                    Button("Review Engines", action: openSettings)
+                    if canStart {
+                        Button("New Run…", action: startRun)
+                            .buttonStyle(.borderedProminent)
+                        Button("Engine Setup", action: openSettings)
+                    } else {
+                        Button("Engine Setup", action: openSettings)
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Button("Open Board", action: openBoard)
                 }
             }
         }

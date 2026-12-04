@@ -286,7 +286,7 @@ function onRecovered(body, result) {
     }
   }
   render();
-  notify("The host confirmed the earlier action.");
+  notify(result?.status === "uncertain" ? result.detail : "The host confirmed the earlier action.");
 }
 
 async function checkDelivery() {
@@ -389,6 +389,7 @@ function renderInbox() {
 function renderBoard() {
   const fragment = document.createDocumentFragment();
   const observed = model.state.observed_terminal;
+  if (model.state.herdr_sessions) fragment.append(renderHerdrSessions(model.state.herdr_sessions));
   if (observed) fragment.append(renderObservedTerminal(observed));
   const filters = node("div", "filters");
   const engineLabelNode = node("label", "", "Engine");
@@ -450,6 +451,81 @@ function renderBoard() {
     fragment.append(group);
   }
   return fragment;
+}
+
+function renderHerdrSessions(manager) {
+  const group = node("section", "board-group");
+  group.append(node("h3", "", "Herdr sessions"));
+  if (!model.online || !model.state.project?.available || manager.enabled === false) {
+    group.append(node("p", "muted", "Open a project to connect its Herdr terminals."));
+    return group;
+  }
+  if (manager.state !== "connected") {
+    group.append(node("p", "muted", manager.detail || "Connect to find the Herdr terminals running in this project."),
+      button("Connect Herdr…", () => {
+        const content = node("div", "stack");
+        const path = node("input");
+        path.type = "text";
+        path.placeholder = "Use the default socket";
+        content.append(node("p", "", "Start Herdr Core with hc server start. Leave the socket path blank to use the default."),
+          field("Custom socket path (optional)", "herdr-socket", path),
+          dialogActions(confirmButton("Connect Herdr", async () => {
+            requireResult(await command("herdr_connect", { socket: path.value.trim() }, { showError: false }));
+            completeDialog();
+          })));
+        openDialog("Connect Herdr", content);
+      }));
+    if (manager.connection_id) group.append(confirmButton("Disconnect Herdr", async () => {
+      requireResult(await command("herdr_disconnect", { connection_id: manager.connection_id }));
+    }));
+    return group;
+  }
+  const connection = { connection_id: manager.connection_id };
+  group.append(node("p", "muted", manager.sessions.length
+    ? "Attach from your terminal to work with the harness. Press Control–Backslash there to detach."
+    : "No terminals in this project. Start a shell here, then attach and run your harness."));
+  for (const session of manager.sessions) {
+    const entry = node("div", "row");
+    const title = session.name ? session.name + " (" + session.terminal + ")" : session.terminal;
+    entry.append(node("strong", "", title),
+      node("p", "row-meta", [session.state, session.reported_status, session.reported_block_reason].filter(Boolean).join(" · ")));
+    if (session.state === "live") {
+      const controls = node("div", "actions");
+      if (session.attach_command) controls.append(button("Attach…", () => {
+        const content = node("div", "stack");
+        const code = node("pre", "scrollbox", session.attach_command);
+        content.append(node("p", "", "Run this command in your terminal."), code,
+          dialogActions(confirmButton("Copy command", async () => {
+            await navigator.clipboard.writeText(session.attach_command);
+            completeDialog("Attach command copied.");
+          })));
+        openDialog("Attach to " + title, content);
+      }));
+      controls.append(button("Stop terminal…", () => {
+        const content = node("div", "stack");
+        content.append(node("p", "", "End the program running in this terminal? To leave it running, detach in your terminal."),
+          dialogActions(confirmButton("Stop terminal", async () => {
+            const result = requireResult(await command("herdr_stop", {
+              ...connection, terminal: session.terminal, created_ms: session.created_ms,
+            }, { showError: false }));
+            completeDialog(result.status === "uncertain" ? result.detail : "Terminal stopped.");
+          })));
+        openDialog("Stop " + title + "?", content);
+      }));
+      entry.append(controls);
+    }
+    group.append(entry);
+  }
+  const controls = node("div", "actions");
+  controls.append(confirmButton("New terminal", async () => {
+    const result = requireResult(await command("herdr_start", connection));
+    notify(result.status === "uncertain" ? result.detail : "Terminal started. Choose Attach, then start your harness in the shell.");
+  }), confirmButton("Disconnect Herdr", async () => {
+    requireResult(await command("herdr_disconnect", connection));
+    notify("Disconnected. Your terminals are still running.");
+  }));
+  group.append(controls);
+  return group;
 }
 
 function renderObservedTerminal(observed) {
@@ -738,7 +814,7 @@ function render() {
   replaceRegion("view-content", [
     model.view, model.inboxFilter, model.engineFilter, model.statusFilter, model.online,
     state.engines, state.conversations.map(({ id, title }) => [id, title]),
-    state.runs, state.queue, model.selectedRun, requestStates(state.requests), state.observed_terminal,
+    state.runs, state.queue, model.selectedRun, requestStates(state.requests), state.observed_terminal, state.herdr_sessions, state.project?.available,
   ], { inbox: renderInbox, board: renderBoard, data: renderData }[model.view]);
   replaceRegion("bench-header", [conversation?.id, conversation?.title, selected, model.online], () => renderHeader(conversation, selected));
   replaceRegion("timeline-content", [runs, events, requestStates(requests), model.online], () => buildTimeline(runs, events, requests));

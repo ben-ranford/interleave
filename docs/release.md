@@ -18,7 +18,7 @@ The optional browser test uses Node.js, Playwright, and Chromium. With Playwrigh
 
 The Codex CLI text profile returned the expected answer on a read-only synthetic task. Codex App Server request handling is covered by offline protocol fixtures. Claude Code streaming is also covered by offline fixtures. A live Claude run against a configured endpoint returned an error before the answer could be verified.
 
-Grok and Antigravity streaming are covered by offline protocol tests. Herdr observation was verified with an isolated Herdr Core 0.1.23 session and synthetic terminal status. The workbench displayed the live status and cleared it when the terminal finished.
+Grok and Antigravity streaming are covered by offline protocol tests. The Mac and browser workbenches were tested against an isolated Herdr Core 0.1.23 with a local project shell. Both connected, created and stopped a terminal, and disconnected. The Mac app opened an interactive attachment in Terminal. The browser displayed the command for attaching to the same socket.
 
 ## Source and dependency provenance
 
