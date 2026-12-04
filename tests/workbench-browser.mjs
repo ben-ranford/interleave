@@ -122,6 +122,14 @@ async function verifyBoard(browser, url, liveSnapshot) {
     const bounds = await wideBoard.locator("h3").evaluateAll((headings) => headings.map((item) => item.getBoundingClientRect().top));
     assert.equal(new Set(bounds).size, 1);
 
+    const finishedCards = wideBoard.locator("#board-lane-done .board-cards");
+    await finishedCards.evaluate((lane) => { lane.scrollTop = 400; });
+    const finishedScroll = await finishedCards.evaluate((lane) => lane.scrollTop);
+    assert(finishedScroll > 0);
+    await wide.getByLabel("Board engine").selectOption("fixture-approval");
+    assert.equal(await finishedCards.evaluate((lane) => lane.scrollTop), 0);
+    await wide.getByLabel("Board engine").selectOption("");
+    assert.equal(await finishedCards.evaluate((lane) => lane.scrollTop), finishedScroll);
     await wide.getByLabel("Board engine").selectOption("fixture-approval");
     assert.deepEqual(await wideBoard.locator("h3").allTextContents(), [
       "Running1", "Needs input0", "Queued1", "Review or recover0", "Finished0",
@@ -378,6 +386,7 @@ try {
   await desktop.getByRole("button", { name: "Data", exact: true }).click();
   await desktop.getByRole("button", { name: "Export archive" }).click();
   await modal.getByLabel("Review Juniper observations").check();
+  await modal.getByLabel("station.json", { exact: true }).check();
   await modal.getByRole("button", { name: "Review archive" }).click();
   const editor = modal.getByLabel("Archive JSON");
   const exported = await editor.inputValue();
@@ -399,6 +408,20 @@ try {
   });
   await modal.getByRole("button", { name: "Import archive" }).click();
   await desktop.getByText(/Archive imported/).waitFor();
+  await desktop.getByRole("button", { name: "Board", exact: true }).click();
+  await desktop.getByLabel("Board engine").selectOption("");
+  await desktop.getByLabel("Board status").selectOption("done");
+  await desktop.getByRole("button", { name: /^Revue Junipér/ }).click();
+  await files.getByRole("heading", { name: "Imported conversation files" }).waitFor();
+  await files.getByRole("button", { name: /Imported.*station\.json/ }).click();
+  await files.getByText("Imported conversation file", { exact: true }).waitFor();
+  assert.equal(await files.getByRole("button", { name: "Edit source" }).count(), 0);
+  await files.getByRole("button", { name: "Back to files" }).click();
+  await files.getByRole("button", { name: "station.json TEXT", exact: true }).click();
+  await files.locator("#artifact-title").getByText("station.json", { exact: true }).waitFor();
+  await files.getByText("Project working copy", { exact: true }).waitFor();
+  assert.equal(await files.getByRole("button", { name: "Edit source" }).count(), 1);
+  await files.getByRole("button", { name: "Back to files" }).click();
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   mobile.on("pageerror", (error) => errors.push(error.message));

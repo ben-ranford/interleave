@@ -141,7 +141,7 @@ function replaceRegion(id, signature, build) {
   const key = container.contains(focused) ? focused.dataset.focus : "";
   const requestId = key && focused.closest(".request")?.id;
   const follow = id === "timeline-content" && container.scrollHeight - container.scrollTop - container.clientHeight < 25;
-  const previousBoard = container.querySelector(".board-viewport");
+  const previousBoard = id === "view-content" ? container.querySelector(".board-viewport") : null;
   if (previousBoard) {
     model.boardScroll.set(previousBoard.dataset.filter, {
       left: previousBoard.scrollLeft,
@@ -150,7 +150,7 @@ function replaceRegion(id, signature, build) {
   }
   container.replaceChildren(build());
   if (follow && !key) container.scrollTop = container.scrollHeight;
-  const board = container.querySelector(".board-viewport");
+  const board = id === "view-content" ? container.querySelector(".board-viewport") : null;
   if (board) restoreBoardScroll(board);
   if (key) {
     const item = [...container.querySelectorAll("[data-focus]")].find((entry) => entry.dataset.focus === key);
@@ -487,7 +487,7 @@ function renderBoard() {
   viewport.setAttribute("aria-label", "Board columns");
   const columns = node("div", "board-columns");
   const statusFilter = model.statusFilter;
-  viewport.dataset.filter = statusFilter;
+  viewport.dataset.filter = JSON.stringify([model.engineFilter, statusFilter]);
   const matchingLanes = statusFilter ? boardLanes.filter(({ id }) => id === statusFilter) : boardLanes;
   const runs = model.state.runs.filter((run) => !model.engineFilter || run.engine === model.engineFilter).slice().reverse();
   const queue = model.state.queue.filter((item) => !model.engineFilter || followUpEngine(item) === model.engineFilter);
@@ -1051,7 +1051,7 @@ function updateRequestReview() {
   const message = stale
     ? (state ? "Request status: " + (statusNames[state] || state) + "." : "This request changed or is no longer available.")
     : (model.online ? "" : "Reconnect to the host before sending a response.");
-  feedback.textContent = message;
+  if (feedback.textContent !== message) feedback.textContent = message;
   feedback.hidden = !message;
   returnToRequest.hidden = !stale;
   for (const action of actions) action.disabled = stale || !model.online || model.activeCommand;
