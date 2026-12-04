@@ -8,10 +8,15 @@ struct InterleaveApp: App {
     @State private var destination: Destination = .inbox
     @State private var selection: SessionSelection?
     @State private var inboxSelection: String?
+    @State private var showingGettingStarted = GettingStartedStep.opensOnLaunch(
+        hasFinished: UserDefaults.standard.bool(forKey: GettingStartedStep.finishedKey),
+        arguments: ProcessInfo.processInfo.arguments
+    )
 
     var body: some Scene {
         Window("Interleave", id: "workbench") {
-            AppShell(destination: $destination, selection: $selection, inboxSelection: $inboxSelection)
+            AppShell(destination: $destination, selection: $selection, inboxSelection: $inboxSelection,
+                     showingGettingStarted: $showingGettingStarted)
                 .environmentObject(host)
                 .environmentObject(workbenchDrafts)
                 .tint(workbenchAccent)
@@ -32,6 +37,10 @@ struct InterleaveApp: App {
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
+            GettingStartedCommands {
+                showingGettingStarted = true
+                destination = .inbox
+            }
             CommandMenu("Workspace") {
                 ForEach(Array(Destination.allCases.enumerated()), id: \.element) { index, item in
                     Button(item.title) { destination = item }
@@ -45,7 +54,8 @@ struct InterleaveApp: App {
         }
 
         MenuBarExtra {
-            AppMenu(destination: $destination, inboxSelection: $inboxSelection)
+            AppMenu(destination: $destination, inboxSelection: $inboxSelection,
+                    showingGettingStarted: $showingGettingStarted)
                 .environmentObject(host)
                 .tint(workbenchAccent)
         } label: {
@@ -54,6 +64,21 @@ struct InterleaveApp: App {
                   systemImage: count == 0 ? "rectangle.stack" : "rectangle.stack.badge.person.crop")
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private struct GettingStartedCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+    let showGuide: () -> Void
+
+    var body: some Commands {
+        CommandGroup(after: .help) {
+            Button("Getting Started…") {
+                showGuide()
+                openWindow(id: "workbench")
+                NSApplication.shared.activate()
+            }
+        }
     }
 }
 
@@ -83,6 +108,7 @@ private struct AppShell: View {
     @Binding var destination: Destination
     @Binding var selection: SessionSelection?
     @Binding var inboxSelection: String?
+    @Binding var showingGettingStarted: Bool
     @State private var projectCandidate: ProjectCandidate?
     @State private var startRequested = false
     @State private var query = ""
@@ -101,6 +127,7 @@ private struct AppShell: View {
     }
     private var conversations: [JSONObject] { Array(host.snapshot.rows("conversations").reversed()) }
     private var searchInput: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var showingGuide: Bool { showingGettingStarted && destination == .inbox }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -181,30 +208,49 @@ private struct AppShell: View {
                     connectionBanner
                     Divider()
                 }
-                screen
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group {
+                    if showingGuide {
+                        gettingStartedScreen
+                    } else if hasWorkspace && destination != .settings {
+                        screen.searchable(text: $query, placement: .toolbar, prompt: "Search this workspace")
+                    } else {
+                        screen
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Color(nsColor: .windowBackgroundColor))
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if destination != .settings {
+                    if destination != .settings && !showingGuide {
                         Button("New Run…", systemImage: "square.and.pencil") { startRequested = true }
                             .disabled(!canStart)
                             .keyboardShortcut("n", modifiers: .command)
                     }
-                    HostIndicator(phase: host.phase)
+                    if destination != .settings {
+                        let indicator = HostIndicator(phase: host.phase)
+                        Button { destination = .settings } label: {
+                            indicator.labelStyle(.iconOnly)
+                        }
+                        .help("\(indicator.title). Open host settings.")
+                        .accessibilityLabel(indicator.title)
+                        .accessibilityHint("Opens host settings")
+                    }
                 }
             }
             .navigationTitle("Interleave")
         }
-        .searchable(text: $query, placement: .toolbar, prompt: "Search this workspace")
         .sheet(item: $projectCandidate) { candidate in
             projectReview(candidate.url)
         }
         .sheet(isPresented: $startRequested) {
-            StartRunSheet(onStart: showConversation)
-                .environmentObject(host)
+            StartRunSheet { conversationID, runID in
+                if showingGuide { finishGettingStarted() }
+                showConversation(conversationID, runID)
+            }
+            .environmentObject(host)
         }
+        .onChange(of: showingGuide) { _, _ in query = "" }
         .onChange(of: project.text("id")) { _, _ in
             selection = nil
             inboxSelection = nil
@@ -216,7 +262,17 @@ private struct AppShell: View {
     @ViewBuilder
     private var screen: some View {
         if destination == .settings {
-            MacSettings(chooseProject: chooseProject, openDemo: openDemo)
+            VStack(alignment: .leading, spacing: 0) {
+                if showingGettingStarted {
+                    Button("Back to Getting Started", systemImage: "chevron.left") {
+                        destination = .inbox
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 10)
+                }
+                MacSettings(chooseProject: chooseProject, openDemo: openDemo)
+            }
         } else if !hasWorkspace {
             welcomeScreen
         } else if !searchInput.isEmpty {
@@ -255,6 +311,21 @@ private struct AppShell: View {
                 EmptyView()
             }
         }
+    }
+
+    private var gettingStartedScreen: some View {
+        GettingStartedView(
+            step: GettingStartedStep(phase: host.phase, hasWorkspace: hasWorkspace),
+            isDemo: host.isDemoWorkspace,
+            canStart: canStart,
+            hostError: host.errorMessage,
+            openDemo: openDemo,
+            chooseProject: chooseProject,
+            reconnect: host.reconnect,
+            openSettings: { destination = .settings },
+            finish: finishGettingStarted,
+            startDemoRun: { startRequested = true }
+        )
     }
 
     private var welcomeScreen: some View {
@@ -410,6 +481,13 @@ private struct AppShell: View {
         destination = .workbench
     }
 
+    private func finishGettingStarted() {
+        UserDefaults.standard.set(true, forKey: GettingStartedStep.finishedKey)
+        showingGettingStarted = false
+        query = ""
+        destination = .inbox
+    }
+
     private func openDemo() {
         query = ""
         destination = .inbox
@@ -462,6 +540,7 @@ private struct AppMenu: View {
     @Environment(\.openWindow) private var openWindow
     @Binding var destination: Destination
     @Binding var inboxSelection: String?
+    @Binding var showingGettingStarted: Bool
 
     var body: some View {
         let requests = host.phase == "online" ? pendingInboxRequests(host.snapshot) : []
@@ -470,7 +549,10 @@ private struct AppMenu: View {
                 Label("Interleave", systemImage: "rectangle.stack")
                     .font(.headline)
                 Spacer()
-                HostIndicator(phase: host.phase)
+                let indicator = HostIndicator(phase: host.phase)
+                indicator
+                    .labelStyle(.iconOnly)
+                    .help(indicator.title)
             }
             Divider()
             if requests.isEmpty {
@@ -499,6 +581,9 @@ private struct AppMenu: View {
     }
 
     private func showInbox() {
+        if host.phase == "online" {
+            showingGettingStarted = false
+        }
         destination = .inbox
         NSApplication.shared.activate()
         openWindow(id: "workbench")

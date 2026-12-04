@@ -26,7 +26,7 @@ Your conversations and receipts are stored separately.
 
 ## Try the demo
 
-In the Mac app, choose **Juniper demo**. The demo runs offline and needs no provider account.
+On first launch, the Mac app offers an offline demo or a local project. Choose **Try Offline Demo** to explore without a provider account. You can reopen the guide from **Help → Getting Started…** or launch the demo directly with `interleave-mac --demo`.
 
 1. Start a run with **Fixture · Questions** and another with **Fixture · Approvals**.
 2. Answer the station question from the Inbox. Open the approval request and deny the proposed change.

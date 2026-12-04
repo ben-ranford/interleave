@@ -134,12 +134,23 @@ struct ShellRow: View {
 struct HostIndicator: View {
     let phase: String
 
-    var body: some View {
+    private var presentation: (title: String, symbol: String, color: Color) {
         switch phase {
-        case "online": StatusPill("Local host online", tint: .green)
-        case "connecting": StatusPill("Connecting", tint: .orange)
-        case "offline": StatusPill("Host offline", tint: .orange)
-        default: StatusPill("No workspace", tint: .secondary)
+        case "online": ("Local host online", "checkmark.circle.fill", .green)
+        case "connecting": ("Connecting to local host", "arrow.triangle.2.circlepath", .secondary)
+        case "offline": ("Local host offline", "exclamationmark.triangle.fill", .orange)
+        default: ("No workspace open", "circle.dashed", .secondary)
+        }
+    }
+
+    var title: String { presentation.title }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: presentation.symbol)
+                .foregroundStyle(presentation.color)
         }
     }
 }

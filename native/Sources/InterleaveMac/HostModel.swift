@@ -97,6 +97,11 @@ final class HostModel: ObservableObject {
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
     }
 
+    var isDemoWorkspace: Bool {
+        if case .demo = workspace { return true }
+        return false
+    }
+
     func startDemo() {
         workspace = .demo
         reconnect()
