@@ -45,6 +45,10 @@ struct WorkbenchView: View {
         runs.first { $0.text("id") == runID } ?? runs.last ?? [:]
     }
 
+    private var agentSession: JSONObject? {
+        host.snapshot.rows("herdr_agent_tasks").first { $0.text("run_id") == selectedRun.rowID }
+    }
+
     private var files: [JSONObject] {
         requestEvidenceFiles(in: host.snapshot, conversationID: conversationID, imported: conversation.flag("imported"))
     }
@@ -105,12 +109,12 @@ struct WorkbenchView: View {
         }
         .alert(item: $runConfirmation) { confirmation in
             Alert(
-                title: Text(confirmation.isStop ? "Stop this run?" : "Have you checked how this run ended?"),
+                title: Text(confirmation.isStop ? (agentSession == nil ? "Stop this run?" : "Stop this agent session?") : "Have you checked how this run ended?"),
                 message: Text(confirmation.isStop
-                              ? "Interleave will ask the selected engine to stop."
+                              ? (agentSession == nil ? "Interleave will ask the selected engine to stop." : "Herdr will end the coding agent in this terminal.")
                               : "Check the outcome with the provider first. Interleave will record your review. It won’t resend the task."),
                 primaryButton: confirmation.isStop
-                    ? .destructive(Text("Stop Run")) { sendRunCommand(confirmation) }
+                    ? .destructive(Text(agentSession == nil ? "Stop Run" : "Stop Session")) { sendRunCommand(confirmation) }
                     : .default(Text("Mark as Reviewed")) { sendRunCommand(confirmation) },
                 secondaryButton: .cancel()
             )
@@ -135,7 +139,11 @@ struct WorkbenchView: View {
                         runTimeline(run, selected: run.text("id") == selectedRun.text("id"))
                             .id(run.rowID)
                     }
-                    if !conversation.flag("imported") {
+                    if let agentSession {
+                        HerdrTaskView(session: agentSession)
+                            .id(selectedRun.rowID)
+                    }
+                    if !conversation.flag("imported") && (agentSession == nil || !activeDetailRuns.contains(selectedRun.text("status"))) {
                         DraftEditor(projectID: host.snapshot.obj("project").text("id"), conversation: conversation)
                             .id(conversationID)
                     }
@@ -185,8 +193,8 @@ struct WorkbenchView: View {
                 .font(.callout)
             AdaptiveControls {
                 if !status.isEmpty { StatusPill(nativeStatus(status), tint: nativeStatusColor(status)) }
-                if activeDetailRuns.contains(status) {
-                    Button("Stop Run", systemImage: "stop.circle") {
+                if activeDetailRuns.contains(status) && (agentSession?.flag("can_stop") ?? !destination.hasPrefix("herdr-")) {
+                    Button(agentSession == nil ? "Stop Run" : "Stop Session", systemImage: "stop.circle") {
                         runConfirmation = RunConfirmation(action: "stop", id: identifier)
                     }.disabled(!host.detailReady)
                 }

@@ -45,9 +45,9 @@ For tasks from an earlier Mac version, open **Previously opened folders** on the
 
 To pick up a review later, reopen the same project and check **Inbox**. See [Return to a request](docs/operations.md#return-to-a-request) for pending, settled, and expired requests.
 
-## Work in a Herdr terminal
+## Run a coding agent in Herdr
 
-If you already use Herdr Core, open the project. On Mac, choose **Board → Show Sessions → Connect Herdr**. In the browser, expand **Herdr sessions** on the **Board** and choose **Connect Herdr…**. Start a new project terminal or attach to an existing one, then run your harness there. [Herdr setup and session controls](docs/operations.md#manage-herdr-terminals)
+On the Board, choose **New Task**, enter the task, and select **Codex in Herdr** or **Claude Code in Herdr**. Interleave starts the agent in the selected working folder. Open its card to see terminal output, send a follow-up when the agent is ready, or open its terminal for a question or approval. You can switch projects while the agent runs. [Herdr setup and session controls](docs/operations.md#run-a-coding-agent-in-herdr)
 
 ## Build from source
 

@@ -686,7 +686,9 @@ private struct AppShell: View {
             }
             change()
         }
-        if host.snapshot.rows("runs").contains(where: { activeDetailRuns.contains($0.text("status")) }) {
+        if host.snapshot.rows("runs").contains(where: {
+            activeDetailRuns.contains($0.text("status")) && !$0.text("engine").hasPrefix("herdr-")
+        }) {
             pendingProjectChange = action
         } else {
             action()

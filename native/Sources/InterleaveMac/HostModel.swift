@@ -72,7 +72,8 @@ final class HostModel: ObservableObject {
         case project(URL, database: URL?)
     }
 
-    private static let reads: Set<String> = ["artifact_read", "handoff_preview", "export", "operation_status", "herdr_attachment"]
+    private static let reads: Set<String> = ["artifact_read", "handoff_preview", "export", "operation_status", "herdr_attachment",
+                                             "herdr_agent_attachment", "herdr_agent_output"]
     private let preferences: UserDefaults
     private let environment: [String: String]
     private let pendingDirectory: URL

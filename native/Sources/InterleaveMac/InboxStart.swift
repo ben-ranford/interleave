@@ -50,7 +50,9 @@ struct StartRunForm: View {
             }
             if let selected, selected.flag("available") {
                 let destination = [selected.text("account"), selected.text("model")].filter { !$0.isEmpty }
-                if !destination.isEmpty {
+                if selected.rowID.hasPrefix("herdr-") {
+                    Text(selected.text("detail")).font(.callout).foregroundStyle(.secondary)
+                } else if !destination.isEmpty {
                     LabeledContent("Account and model", value: destination.joined(separator: " · "))
                         .font(.callout)
                 }

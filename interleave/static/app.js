@@ -1,7 +1,9 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const dataKeys = ["engines", "conversations", "runs", "events", "requests", "queue", "artifacts", "receipts"];
+const dataKeys = [
+  "engines", "conversations", "runs", "events", "requests", "queue", "artifacts", "receipts", "herdr_agent_tasks",
+];
 const model = {
   state: Object.fromEntries(dataKeys.map((key) => [key, []])),
   view: "board", inspector: "files", conversation: "", selectedRun: "", detailOpen: false,
@@ -13,12 +15,16 @@ const model = {
 const signatures = new Map();
 const MAX_ARCHIVE_BYTES = 1_500_000;
 const MAX_IMPORT_FILE_BYTES = 2_000_000;
-const readActions = new Set(["artifact_read", "handoff_preview", "export", "operation_status", "herdr_attachment"]);
+const readActions = new Set([
+  "artifact_read", "handoff_preview", "export", "operation_status", "herdr_attachment",
+  "herdr_agent_attachment", "herdr_agent_output",
+]);
 const reviewDelivery = "Check delivery for the last action before trying another.";
 const activeStatuses = ["starting", "running", "awaiting_input"];
+const dispatchableRunStatuses = ["succeeded", "ended", "reconciled"];
 const statusNames = {
   starting: "Starting", running: "Running", awaiting_input: "Needs input",
-  succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled",
+  succeeded: "Succeeded", ended: "Session ended", failed: "Failed", cancelled: "Cancelled",
   interrupted: "Interrupted", reconciled: "Reviewed", imported: "Imported",
   pending: "Needs input", submitted: "Submitted", claimed: "Sending", answered: "Answered",
   approved: "Approved", denied: "Denied", expired: "Expired", withdrawn: "Withdrawn",
@@ -431,7 +437,7 @@ const boardLanes = [
   { id: "waiting", title: "Needs input", statuses: ["awaiting_input"] },
   { id: "queued", title: "Queued", statuses: [], followUp: "queued" },
   { id: "other", title: "Review or recover", statuses: ["interrupted", "failed", "cancelled"], followUp: "uncertain" },
-  { id: "done", title: "Finished", statuses: ["succeeded", "reconciled", "imported"] },
+  { id: "done", title: "Finished", statuses: ["succeeded", "ended", "reconciled", "imported"] },
 ];
 
 function restoreBoardScroll(board) {
@@ -476,7 +482,8 @@ function boardCard(item, conversation, displayedEngine, isRun, open) {
   const key = isRun ? "board-" + item.id : "board-queue-" + item.id;
   const title = isRun ? conversation?.title || "Untitled session" : item.text;
   const context = isRun ? localTime(item.created_at || item.created) : conversation?.title;
-  const metadata = [engineLabel(displayedEngine), context].filter(Boolean).join(" · ");
+  const task = isRun && activeStatuses.includes(item.status) ? herdrTaskFor(item.id) : undefined;
+  const metadata = [engineLabel(displayedEngine), herdrReportedStatus(task), context].filter(Boolean).join(" · ");
   const selected = isRun ? model.selectedRun === item.id && !model.boardQueueItem : model.boardQueueItem === item.id;
   const card = node("article", "board-card");
   const main = row(title, metadata, item.status, open, key, selected);
@@ -639,14 +646,7 @@ function renderHerdrSessions(manager) {
       const target = { ...connection, terminal: session.terminal, created_ms: session.created_ms };
       if (session.attach_command) controls.append(confirmButton("Attach…", async () => {
         const attachment = requireResult(await command("herdr_attachment", target));
-        const content = node("div", "stack");
-        const code = node("pre", "scrollbox", attachment.attach_command);
-        content.append(node("p", "", "Run this command in your terminal."), code,
-          dialogActions(confirmButton("Copy command", async () => {
-            await navigator.clipboard.writeText(attachment.attach_command);
-            completeDialog("Attach command copied.");
-          })));
-        openDialog("Attach to " + title, content);
+        showTerminalAttachment(title, attachment.attach_command);
       }, "button"));
       controls.append(button("Stop terminal…", () => {
         const content = node("div", "stack");
@@ -671,6 +671,82 @@ function renderHerdrSessions(manager) {
   }));
   group.append(controls);
   return group;
+}
+
+function showTerminalAttachment(terminal, attachCommand, trigger) {
+  const content = node("div", "stack");
+  const code = node("pre", "scrollbox", attachCommand);
+  content.append(node("p", "", "Run this command in your terminal."), code,
+    dialogActions(confirmButton("Copy command", async () => {
+      await navigator.clipboard.writeText(attachCommand);
+      completeDialog("Attach command copied.");
+    })));
+  openDialog("Attach to " + terminal, content, trigger);
+}
+
+function herdrTaskFor(runId) {
+  return model.state.herdr_agent_tasks.find((task) => task.run_id === runId);
+}
+
+function herdrReportedStatus(task) {
+  switch (task?.reported_status) {
+    case "idle": return "Agent idle";
+    case "working": return "Agent working";
+    case "done": return "Turn finished";
+    case "blocked": return "Agent blocked";
+    case "error": return "Agent error";
+    default: return "";
+  }
+}
+
+function openHerdrFollowUp(runId, terminal) {
+  const content = node("div", "stack");
+  const reply = node("textarea");
+  reply.rows = 4;
+  reply.dataset.dialogFocus = "";
+  const send = confirmButton("Send follow-up", async () => {
+    const text = reply.value.trim();
+    if (!text) throw new Error("Enter a follow-up.");
+    if (!model.online || !herdrTaskFor(runId)?.can_reply) {
+      throw new Error("This terminal can no longer receive follow-ups.");
+    }
+    const result = requireResult(await command("herdr_agent_reply", { run_id: runId, text }, { showError: false }));
+    completeDialog(result.status === "uncertain" ? result.detail : "Follow-up sent.");
+  });
+  content.append(field("Follow-up for " + terminal, "herdr-follow-up", reply), dialogActions(send));
+  openDialog("Send a follow-up", content);
+}
+
+function addHerdrTaskControls(controls, run, task) {
+  const terminal = task.terminal || "Herdr terminal";
+  const enabled = model.online && model.state.project?.available !== false;
+  if (task.can_reply) {
+    controls.append(button("Send follow-up…", () => openHerdrFollowUp(run.id, terminal), {
+      key: "herdr-agent-reply", disabled: !enabled,
+    }));
+  }
+  if (task.can_read) {
+    const read = confirmButton("View terminal output", async () => {
+      const result = requireResult(await command("herdr_agent_output", { run_id: run.id }, { showError: false }));
+      const output = node("pre", "scrollbox", result.text || "No terminal output yet.");
+      output.tabIndex = 0;
+      output.dataset.dialogFocus = "";
+      output.setAttribute("aria-label", "Terminal output");
+      openDialog("Output from " + terminal, output, read);
+    }, "button");
+    read.dataset.focus = "herdr-agent-output";
+    read.disabled = !enabled;
+    controls.append(read);
+  }
+  if (task.can_attach) {
+    const attach = confirmButton("Attach to terminal…", async () => {
+      const result = requireResult(await command("herdr_agent_attachment", { run_id: run.id }, { showError: false }));
+      showTerminalAttachment(result.terminal || terminal, result.attach_command, attach);
+    }, "button");
+    attach.dataset.focus = "herdr-agent-attachment";
+    attach.disabled = !enabled;
+    controls.append(attach);
+  }
 }
 
 function renderObservedTerminal(observed) {
@@ -784,10 +860,14 @@ function renderHeader(conversation, run) {
   heading.id = "bench-title";
   heading.tabIndex = -1;
   title.append(heading);
+  const task = run && herdrTaskFor(run.id);
   if (run) {
     title.append(node("p", "muted", [
-      engineLabel(run.engine), run.account || engine(run.engine)?.account, model.state.project?.host,
+      engineLabel(run.engine), run.account || engine(run.engine)?.account, task?.terminal, model.state.project?.host,
     ].filter(Boolean).join(" · ")));
+    const reported = activeStatuses.includes(run.status) && herdrReportedStatus(task);
+    if (reported) title.append(node("p", "muted", reported));
+    if (task?.detail) title.append(node("p", "muted", task.detail));
   }
   fragment.append(title);
   const controls = node("div", "actions");
@@ -796,8 +876,11 @@ function renderHeader(conversation, run) {
     controls.append(button("Back to board", returnToBoard, { key: "return-board" }));
   }
   if (run) {
+    if (task) addHerdrTaskControls(controls, run, task);
     if (activeStatuses.includes(run.status)) {
-      controls.append(button("Stop run", () => openStop(run), { key: "stop-run", disabled: !model.online }));
+      controls.append(button("Stop run", () => openStop(run), {
+        key: "stop-run", disabled: !model.online || Boolean(task && !task.can_stop),
+      }));
     }
     if (["interrupted", "failed", "cancelled"].includes(run.status)) {
       controls.append(button("Review outcome", () => openReconcile(run), { key: "reconcile-run", disabled: !model.online }));
@@ -969,7 +1052,7 @@ function renderQueue(queue) {
   const content = node("div", "stack");
   const latest = latestRun(model.conversation);
   const pending = queue.filter((item) => item.status === "queued");
-  const paused = Boolean(latest && latest.status !== "succeeded" && latest.status !== "reconciled");
+  const paused = Boolean(latest && !dispatchableRunStatuses.includes(latest.status));
   const uncertain = queue.some((item) => item.status === "uncertain");
   if (paused) content.append(node("p", "muted", "Wait for this run to finish, or review its outcome if it was interrupted."));
   for (const item of queue) {
@@ -1051,9 +1134,12 @@ function render() {
     model.view, model.inboxFilter, model.engineFilter, model.statusFilter, model.online,
     state.engines, state.conversations.map(({ id, title, engine, imported }) => [id, title, engine, imported]),
     state.runs, state.queue, model.selectedRun, model.boardQueueItem, requestStates(state.requests), state.observed_terminal,
-    state.herdr_sessions, state.project?.available, model.pendingCommand?.op_id,
+    state.herdr_sessions, state.herdr_agent_tasks, state.project?.available, model.pendingCommand?.op_id,
   ], { inbox: renderInbox, board: renderBoard, data: renderData }[model.view]);
-  replaceRegion("bench-header", [conversation?.id, conversation?.title, selected, model.online, model.view, model.selectedRun, model.boardQueueItem], () => renderHeader(conversation, selected));
+  replaceRegion("bench-header", [
+    conversation?.id, conversation?.title, selected, herdrTaskFor(selected?.id),
+    state.project?.available, model.online, model.view, model.selectedRun, model.boardQueueItem,
+  ], () => renderHeader(conversation, selected));
   replaceRegion("timeline-content", [runs, events, requestStates(requests), receipts, state.artifacts, model.online, model.selectedRun],
     () => buildTimeline(runs, events, requests, receipts, model.selectedRun));
   const views = { files: [state.artifacts, renderFiles], queue: [queue, () => renderQueue(queue)], receipts: [receipts, () => renderReceipts(receipts)] };
@@ -1078,16 +1164,18 @@ $("dialog").addEventListener("close", () => {
     } else if (returnFocus?.closest(".board-card")) {
       const fallback = target?.closest(".board-card")?.querySelector(".row") || document.querySelector(".board-viewport");
       fallback?.focus({ preventScroll: true });
+    } else if (key?.startsWith("herdr-agent-")) {
+      $("bench-title")?.focus({ preventScroll: true });
     }
   }
 });
 
-function openDialog(title, content) {
+function openDialog(title, content, trigger = document.activeElement) {
   const dialog = $("dialog");
   $("dialog-title").textContent = title;
   $("dialog-content").replaceChildren(content);
   if (!dialog.open) {
-    returnFocus = document.activeElement;
+    returnFocus = trigger;
     dialog.showModal();
   }
   const error = node("p", "dialog-error");

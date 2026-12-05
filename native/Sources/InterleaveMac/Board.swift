@@ -279,7 +279,7 @@ struct BoardView: View {
                     Circle().fill(nativeStatusColor(entry.status))
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
-                    Text(nativeStatus(entry.status)).font(.caption.weight(.medium))
+                    Text(boardStatus(entry, in: host.snapshot)).font(.caption.weight(.medium))
                 }
             }
             .detailCard(
@@ -330,7 +330,7 @@ struct BoardView: View {
                 Text(entry.conversationTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             engineDetails(entry)
-            Text([nativeStatus(entry.status), entry.updated].filter { !$0.isEmpty }.joined(separator: " · "))
+            Text([boardStatus(entry, in: host.snapshot), entry.updated].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -436,7 +436,7 @@ enum BoardLane: String, CaseIterable {
         case .waiting: ["awaiting_input"]
         case .queued: []
         case .recover: ["interrupted", "failed", "cancelled"]
-        case .finished: ["succeeded", "reconciled", "imported"]
+        case .finished: ["succeeded", "ended", "reconciled", "imported"]
         }
     }
 
@@ -460,6 +460,20 @@ struct BoardActivity: Identifiable {
     let updated: String
     let status: String
     let followUpID: String?
+}
+
+func boardStatus(_ entry: BoardActivity, in snapshot: JSONObject) -> String {
+    guard let runID = entry.runID, entry.status == "running", entry.engineID.hasPrefix("herdr-"),
+          let session = snapshot.rows("herdr_agent_tasks").first(where: { $0.text("run_id") == runID }) else {
+        return nativeStatus(entry.status)
+    }
+    switch session.text("reported_status") {
+    case "idle": return "Agent idle"
+    case "working": return "Agent working"
+    case "done": return "Agent done"
+    case "error": return "Agent error"
+    default: return "Session open"
+    }
 }
 
 func boardActivities(in lane: BoardLane, snapshot: JSONObject, engine: String = "") -> [BoardActivity] {

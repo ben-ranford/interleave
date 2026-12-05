@@ -19,6 +19,18 @@ CREATE TABLE IF NOT EXISTS runs (
     updated REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_conversation ON runs(conversation_id, created);
+CREATE TABLE IF NOT EXISTS herdr_agent_tasks (
+    run_id TEXT PRIMARY KEY REFERENCES runs ON DELETE CASCADE,
+    binding TEXT NOT NULL UNIQUE,
+    owner TEXT NOT NULL,
+    endpoint TEXT NOT NULL DEFAULT '',
+    core TEXT NOT NULL DEFAULT '',
+    terminal TEXT NOT NULL DEFAULT '',
+    created_ms TEXT NOT NULL DEFAULT '',
+    phase TEXT NOT NULL,
+    reported_status TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs ON DELETE CASCADE,
     kind TEXT NOT NULL, text TEXT NOT NULL, created REAL NOT NULL
