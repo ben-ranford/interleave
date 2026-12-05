@@ -106,15 +106,23 @@ struct UpdateInstallDriver: Sendable {
         guard update.directory.deletingLastPathComponent() == storage,
               files.fileExists(atPath: update.directory.appendingPathComponent("ready").path)
         else { throw Failure.launch }
+        let launchLock = storage.appendingPathComponent("launch.lock")
+        let descriptor = Darwin.open(launchLock.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Failure.launch }
+        defer { Darwin.close(descriptor) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw Failure.busy }
+
         let lock = storage.appendingPathComponent("updating", isDirectory: true)
         removeAbandonedLock(lock)
         guard mkdir(lock.path, 0o700) == 0 else { throw Failure.busy }
         do {
-            try (String(getpid()) + "\n").write(to: lock.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
-            let process = process(helper: update.helper, arguments: [
+            let helper = process(helper: update.helper, arguments: [
                 "install", update.directory.path,
             ] + update.arguments + [String(getpid())])
-            try process.run()
+            try helper.run()
+            try (String(helper.processIdentifier) + "\n").write(
+                to: lock.appendingPathComponent("pid"), atomically: true, encoding: .utf8
+            )
         } catch {
             try? files.removeItem(at: lock)
             throw Failure.launch

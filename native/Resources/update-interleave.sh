@@ -178,7 +178,14 @@ finish_install() {
 install() {
     local parent=$1 seconds outcome=install verified_version=
     team=$(/bin/cat "$state/ready") || return 1
-    printf '%s\n' "$$" > "$lock/pid"
+    # The app publishes this helper's PID before it commits to quitting.
+    for (( seconds=0; seconds<10; seconds++ )); do
+        [[ -d "$lock" ]] || return 1
+        [[ "$(/bin/cat "$lock/pid" 2>/dev/null)" == "$$" ]] && break
+        kill -0 "$parent" 2>/dev/null || return 1
+        /bin/sleep 1
+    done
+    [[ "$(/bin/cat "$lock/pid" 2>/dev/null)" == "$$" ]] || return 1
     # The app decides when it is safe to quit. Never quit it from the installer.
     for (( seconds=0; seconds<45; seconds++ )); do
         kill -0 "$parent" 2>/dev/null || break
@@ -199,7 +206,8 @@ install() {
             /bin/rm -rf -- "$lock" "$state"
             return 1
         fi
-        bounded 180 "$brew" upgrade --cask --appdir "$appdir" --no-quit --require-sha "$cask"
+        # Let Homebrew finish the transaction and any rollback before checking the installed app.
+        "$brew" upgrade --cask --appdir "$appdir" --no-quit --require-sha "$cask"
         if owns_installation "$version" && verify_app "$app" "$version" "$team"; then
             verified_version=$version
             outcome=installed

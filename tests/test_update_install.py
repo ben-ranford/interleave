@@ -52,7 +52,7 @@ class UpdateInstallTests(unittest.TestCase):
             "elif args[0] == '--cache': print(root / 'cache.zip')\n"
             "elif args[0] in ['fetch', 'update']: pass\n"
             "elif args[0] == 'upgrade':\n"
-            "    if (root / 'fail-install').exists(): sys.exit(1)\n"
+            "    if (root / 'fail-install').exists(): sys.exit(42)\n"
             "    shutil.copytree(root / 'release/Interleave.app', root / 'Interleave.app', dirs_exist_ok=True)\n"
             "    receipt = root / 'Caskroom/interleave/.metadata/INSTALL_RECEIPT.json'\n"
             "    row = json.loads(receipt.read_text())\n"
@@ -64,6 +64,14 @@ class UpdateInstallTests(unittest.TestCase):
         self.test_helpers = """
 source "$1"
 shift
+bounded() {
+    shift
+    if [[ "${2:-}" == upgrade ]]; then
+        printf 'The updater tried to run the package upgrade under a watchdog.\n' >&2
+        return 143
+    fi
+    "$@"
+}
 bundle_team() { printf 'FIXTURE123\\n'; }
 verify_app() {
     [[ "$3" == FIXTURE123 && "$(field CFBundleVersion "$1/Contents/Info.plist")" == "$2" ]]
@@ -95,23 +103,30 @@ main "$@"
             "artifacts": [{"app": ["Interleave.app"], "target": str(self.app)}],
         }]}))
 
-    def run_helper(self, mode):
+    def run_helper(self, mode, *, publish_pid=True):
         arguments = [self.state, self.app, CURRENT_VERSION, NEW_VERSION, self.digest, self.brew]
-        if mode == "install":
-            self.lock.mkdir()
-            arguments.append("999999")
-        return subprocess.run(
-            ["/bin/bash", "--noprofile", "--norc", "-c", self.test_helpers, "fixture", HELPER, mode, *arguments],
-            capture_output=True,
-            timeout=25,
-        )
+        command = ["/bin/bash", "--noprofile", "--norc", "-c", self.test_helpers, "fixture", HELPER, mode, *arguments]
+        if mode != "install":
+            return subprocess.run(command, capture_output=True, timeout=25)
+        self.lock.mkdir()
+        with subprocess.Popen(["/bin/sleep", "20"]) as parent:
+            command.append(str(parent.pid))
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as helper:
+                if publish_pid:
+                    temporary = self.lock / "pending-pid"
+                    temporary.write_text(f"{helper.pid}\n")
+                    temporary.replace(self.lock / "pid")
+                parent.terminate()
+                parent.wait(timeout=3)
+                stdout, stderr = helper.communicate(timeout=25)
+                return subprocess.CompletedProcess(command, helper.returncode, stdout, stderr)
 
     def assert_prepared(self):
         prepared = self.run_helper("prepare")
         self.assertEqual(prepared.returncode, 0, prepared.stderr.decode())
         self.assertTrue((self.state / "ready").is_file())
 
-    def test_upgrades_only_interleave_and_relaunches_verified_version(self):
+    def test_upgrades_only_interleave_without_a_watchdog_and_relaunches(self):
         self.assert_prepared()
         installed = self.run_helper("install")
         self.assertEqual(installed.returncode, 0, installed.stderr.decode())
@@ -129,6 +144,13 @@ main "$@"
         self.assertEqual(installed.returncode, 0, installed.stderr.decode())
         self.assertEqual((self.state.parent / "last-result").read_text(), "1.6.1\ninstall\n")
         self.assertEqual((self.state.parent / "reopened").read_text().strip(), CURRENT_VERSION)
+
+    def test_install_requires_published_helper_pid(self):
+        self.assert_prepared()
+        installed = self.run_helper("install", publish_pid=False)
+        self.assertNotEqual(installed.returncode, 0)
+        self.assertNotIn('"upgrade"', (self.root / "calls").read_text())
+        self.assertFalse((self.state.parent / "last-result").exists())
 
     def test_other_instance_is_left_running(self):
         self.assert_prepared()
