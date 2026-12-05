@@ -1,6 +1,6 @@
 # Interleave
 
-Interleave is a local workbench for agent runs. Answer questions and review approvals in the Inbox. Use the Board to scan runs by status, then open a card to see its conversation, files, and follow-ups.
+Interleave shows your coding tasks on a board. Open a card to read the conversation, check the files, or send a follow-up. The Inbox holds questions and approval requests from your coding tools.
 
 ## Install
 
@@ -22,7 +22,7 @@ brew unlink --formula interleave
 brew link --cask ben-ranford/tap/interleave
 ```
 
-Your conversations and receipts are stored separately.
+Changing these command links leaves your saved conversations and receipts in place.
 
 ## Try the demo
 

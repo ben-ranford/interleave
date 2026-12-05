@@ -172,12 +172,12 @@ def main():
     project_source.add_argument("--project", type=Path, help="Trusted project folder")
     project_source.add_argument("--demo", action="store_true", help="Open the offline demo")
     project_source.add_argument("--discover", action="store_true", help="Report local coding tools as JSON")
-    parser.add_argument("--db", type=Path, help="SQLite file outside the project")
+    parser.add_argument("--db", type=Path, help="Path to a SQLite database outside the working folder")
     parser.add_argument("--port", type=int, default=0, help="Loopback port (0 selects a free port)")
-    parser.add_argument("--no-browser", action="store_true", help="Print the launch URL")
+    parser.add_argument("--no-browser", action="store_true", help="Print the app URL without opening a browser")
     parser.add_argument("--herdr", action="store_true", help="Connect to local Herdr Core for this project")
     parser.add_argument("--herdr-socket", type=Path, help="Connect to a custom local Herdr socket")
-    parser.add_argument("--herdr-terminal", help="Herdr terminal ID to observe, such as t7")
+    parser.add_argument("--herdr-terminal", help="Herdr terminal ID to watch, for example t7")
     args = parser.parse_args()
     if args.discover:
         print(json.dumps(discover_tools(), separators=(",", ":")))
@@ -187,7 +187,7 @@ def main():
     if args.demo and (args.herdr or args.herdr_socket is not None or args.herdr_terminal is not None):
         parser.error("use Herdr with --project")
     if args.herdr_terminal is not None and (args.herdr or args.herdr_socket is None):
-        parser.error("--herdr-terminal requires --herdr-socket and selects observation only")
+        parser.error("use --herdr-socket with --herdr-terminal to watch a single terminal")
     herdr = (args.herdr_socket, args.herdr_terminal) if args.herdr_terminal is not None else None
     state_dir = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "interleave"
     try:

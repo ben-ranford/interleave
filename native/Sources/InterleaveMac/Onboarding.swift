@@ -174,7 +174,7 @@ struct ProjectStartView: View {
                             ProgressView("Checking for tools…")
                                 .controlSize(.small)
                         case .selectedHost:
-                            Text("Check for tools using the Interleave executable selected for this Mac.")
+                            Text("Check for tools with the Interleave program you chose in Settings.")
                                 .foregroundStyle(.secondary)
                         case .failed:
                             Text("Interleave couldn’t check for tools.")

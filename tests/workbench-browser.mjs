@@ -143,7 +143,7 @@ async function verifyBoard(browser, url, liveSnapshot) {
       "Running1", "Needs input0", "Queued1", "Review or recover0", "Finished0",
     ]);
     await wide.getByLabel("Board status").selectOption("waiting");
-    await wide.getByText("No activity matches these filters.").waitFor();
+    await wide.getByText("No results match these filters.").waitFor();
     await wide.getByRole("button", { name: "Clear filters" }).click();
     assert.equal(await wide.getByLabel("Board engine").inputValue(), "");
     assert.equal(await wideBoard.locator("h3").count(), 5);

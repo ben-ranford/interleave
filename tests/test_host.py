@@ -332,9 +332,9 @@ with patch("interleave.host.run_fixture", provider), Workbench(
         review = {"id": queued["id"], "expected_text": "Old", "expected_engine": "fixture-question",
                   "expected_account": "Offline"}
         self.command("queue_edit", id=queued["id"], text="Edited")
-        with self.assertRaisesRegex(CommandError, "destination changed"):
+        with self.assertRaisesRegex(CommandError, "follow-up or engine settings changed"):
             self.command("dispatch", **review)
-        with self.assertRaisesRegex(CommandError, "destination changed"):
+        with self.assertRaisesRegex(CommandError, "follow-up or engine settings changed"):
             self.command("dispatch", **(review | {"expected_text": "Edited", "expected_account": "Changed"}))
 
         self.command("draft", conversation_id=cid, text="Old handoff draft", expected_rev=2)
@@ -344,7 +344,7 @@ with patch("interleave.host.run_fixture", provider), Workbench(
         self.assertEqual(self.workbench.state()["conversations"][0]["draft"], "")
         self.command("decide", **self.exact(self.request(next_run)), decision="deny")
         self.finish(next_run)
-        with self.assertRaisesRegex(CommandError, "destination changed"):
+        with self.assertRaisesRegex(CommandError, "follow-up or engine settings changed"):
             self.command("dispatch", **(review | {"expected_text": "Edited"}))
         self.assertEqual(len(self.workbench.state()["runs"]), 2)
 
@@ -358,7 +358,7 @@ with patch("interleave.host.run_fixture", provider), Workbench(
             for route in original()
         ]):
             self.assertEqual(self.command("operation_status", id=pending["op_id"]), {"status": "unknown"})
-            with self.assertRaisesRegex(CommandError, "destination changed"):
+            with self.assertRaisesRegex(CommandError, "account or model changed"):
                 self.workbench.command(pending)
             self.assertEqual(self.workbench.state()["runs"], [])
             run = self.begin(expected_model="new")
@@ -381,7 +381,7 @@ with patch("interleave.host.run_fixture", provider), Workbench(
             preview = self.command("handoff_preview", **context)
             self.assertEqual((preview["account"], preview["model"]), ("Offline", "old"))
             observed_model = "new"
-            with self.assertRaisesRegex(CommandError, "destination changed"):
+            with self.assertRaisesRegex(CommandError, "account or model changed"):
                 self.command("handoff_commit", **context, digest=preview["digest"])
             with self.assertRaisesRegex(CommandError, "preview changed"):
                 self.command("handoff_commit", **(context | {"expected_model": "new"}), digest=preview["digest"])
@@ -449,7 +449,7 @@ with patch("interleave.host.run_fixture", provider), Workbench(
             operation("artifact_save", path="station.json", text="reviewed", revision=revision),
             operation("start", engine="fixture-question", text="Read"),
         ]:
-            with self.assertRaisesRegex(CommandError, "directory changed"):
+            with self.assertRaisesRegex(CommandError, "working folder changed"):
                 self.workbench.command(command)
         self.assertEqual(self.fixture.read_text(encoding="utf-8"), "replacement")
 

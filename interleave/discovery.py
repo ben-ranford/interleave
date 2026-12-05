@@ -18,21 +18,21 @@ def _codex():
     if profile == "cli":
         return "detected", "Codex is installed. It uses your Codex CLI login when you start a task."
     if engines._codex_configured(profile):
-        return "configured", "Codex has a local profile or API key. Account access is checked when you start a task."
-    return "needs_setup", "Select an existing absolute folder for the configured Codex profile."
+        return "configured", "Codex has a local profile or API key. Interleave checks access when you start a task."
+    return "needs_setup", "Set INTERLEAVE_CODEX_HOME to the full path of an existing folder."
 
 
 def _claude():
     if not engines.provider_executable("claude"):
         return "not_found", "Install the Claude Code command-line tool."
     if engines._claude_configured(engines._claude_settings()):
-        return "configured", "Claude Code has local configuration. Account access is checked when you start a task."
+        return "configured", "Claude Code has local settings. Interleave checks access when you start a task."
     return "needs_setup", "Configure the Anthropic key, key helper, or trusted settings file for this host."
 
 
 def _grok():
     if engines._grok_capability()["available"]:
-        return "configured", "Grok has an API key and model. Account access is checked when you start a task."
+        return "configured", "Grok has an API key and model. Interleave checks access when you start a task."
     status = "needs_setup" if os.environ.get("XAI_API_KEY") or "INTERLEAVE_GROK_MODEL" in os.environ else "not_found"
     return status, "Set the xAI API key and select a supported Grok model."
 
@@ -96,11 +96,11 @@ def _antigravity():
     key_present = bool(os.environ.get("GEMINI_API_KEY"))
     python = engines._antigravity_python()
     if python is None:
-        return "needs_setup", "Select an absolute path to a Python executable for Antigravity."
+        return "needs_setup", "Set INTERLEAVE_ANTIGRAVITY_PYTHON to the full path of a Python executable."
     versions = _antigravity_versions(python)
     if versions == {engines.SDK_VERSION}:
         if key_present:
-            return "configured", "The Antigravity SDK and Gemini API key are present. Account access is checked when you start a task."
+            return "configured", "Interleave found the Antigravity SDK and Gemini API key. It checks access when you start a task."
         return "needs_setup", "The Antigravity SDK is installed. Set the Gemini API key on this host."
     status = "needs_setup" if selected_python or key_present or versions else "not_found"
     return status, f"Install the Antigravity SDK {engines.SDK_VERSION} and set the Gemini API key."
@@ -115,7 +115,7 @@ def _herdr():
             user = os.geteuid()
             if (stat.S_ISSOCK(entry.st_mode) and entry.st_uid == parent.st_uid == user
                     and not parent.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
-                return "detected", "A local Herdr socket is present. Open a project to connect."
+                return "detected", "Interleave found a local Herdr socket. Open a project to connect."
     except (OSError, ValueError):
         pass
     if engines.provider_executable("hc"):

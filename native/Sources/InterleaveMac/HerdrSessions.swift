@@ -60,7 +60,7 @@ struct HerdrSessionsView: View {
                 Text("Open a project to connect its Herdr terminals.")
             } else if connected {
                 let sessions = manager.rows("sessions")
-                Text(sessions.isEmpty ? "No terminals in this project. Open a new terminal here to start a harness."
+                Text(sessions.isEmpty ? "No terminals in this folder. Open one to start a coding tool."
                      : "Open a terminal to work with its harness. Press Control–Backslash in Terminal to detach.")
                     .foregroundStyle(.secondary)
                 ForEach(sessions, id: \.herdrID) { session in
@@ -71,7 +71,7 @@ struct HerdrSessionsView: View {
                     Button("Disconnect Herdr") { perform("herdr_disconnect", ["connection_id": connection]) }
                 }
             } else {
-                Text("Connect to find terminals running in this project. If Herdr Core is stopped, run hc server start in Terminal.")
+                Text("Connect to see terminals for this folder. If Herdr Core is stopped, run hc server start in Terminal.")
                     .fixedSize(horizontal: false, vertical: true)
                 Link("Get Herdr Core", destination: URL(string: "https://herdr.dev/core/")!)
                 DisclosureGroup("Custom socket", isExpanded: $showSocket) {

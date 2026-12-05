@@ -355,7 +355,7 @@ private struct QueueReviewSheet: View {
             } else {
                 DetailReviewText(text: review.row.text("text"))
             }
-            if changed { DetailError(message: "The follow-up or its destination changed. Close this window and review it again.") }
+            if changed { DetailError(message: "The follow-up or engine settings changed. Close this window and review it again.") }
             if !failure.isEmpty { DetailError(message: failure) }
             HStack {
                 Spacer()

@@ -50,7 +50,7 @@ struct MacSettings: View {
                             .textSelection(.enabled)
                     }
                 } else {
-                    Text("Install Interleave with Homebrew or choose the installed executable.")
+                    Text("Install Interleave with Homebrew or choose the Interleave program already on this Mac.")
                         .foregroundStyle(.secondary)
                 }
                 AdaptiveControls {
@@ -70,7 +70,7 @@ struct MacSettings: View {
                 }
                 .disabled(host.busy || host.pending || host.phase == "connecting")
                 if connected {
-                    Text("Host changes apply the next time you open a project.")
+                    Text("Interleave uses the program you select the next time you open a project.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }

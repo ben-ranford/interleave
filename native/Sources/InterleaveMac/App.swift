@@ -273,7 +273,7 @@ private struct AppShell: View {
             }
             Button("Stay in Folder", role: .cancel) {}
         } message: { _ in
-            Text("Leaving interrupts tasks that are still running in this folder.")
+            Text("Leaving interrupts running tasks in this folder.")
         }
         .alert("Project folder unavailable", isPresented: Binding(
             get: { projectError != nil },
@@ -486,7 +486,7 @@ private struct AppShell: View {
                     if host.pending {
                         Text(host.retryAllowed
                              ? "The host has no receipt. Retrying uses the same operation ID."
-                             : "Check for a receipt before sending anything again.")
+                             : "Check whether your last action went through before you try again.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -820,7 +820,7 @@ private struct AppShell: View {
             Text(candidate.url.path)
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
-            Text("When you switch engines, you choose which file excerpts to send.")
+            Text("You choose which file excerpts to send when you change engines.")
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()

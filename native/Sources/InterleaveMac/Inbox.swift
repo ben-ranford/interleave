@@ -92,7 +92,7 @@ struct InboxView: View {
                         } else {
                             VStack(alignment: .leading, spacing: 12) {
                                 SectionLabel("Request details")
-                                Text("Select a request to see what it asks you to approve or answer.")
+                                Text("Select a request to see its details.")
                                     .foregroundStyle(.secondary)
                             }
                             .padding(19)
@@ -181,7 +181,7 @@ struct InboxView: View {
             Divider()
             RequestScope(request: request, showDigest: false)
             if !question, !request.flag("approvable"), state == "pending" {
-                Text("This engine accepts denials only.").foregroundStyle(.secondary)
+                Text("This engine only lets you deny this request.").foregroundStyle(.secondary)
             }
             if state == "pending" {
                 Button(question ? "Reply" : "Review Approval") {
@@ -316,7 +316,7 @@ private struct RequestReviewSheet: View {
     private var staleMessage: String {
         guard let current = review.currentRequest(in: host.snapshot) else { return "This request is unavailable." }
         let state = requestState(current)
-        if state == "pending" { return "This request changed. Open it again to review the update." }
+        if state == "pending" { return "This request changed. Reopen it to see the latest version." }
         return "Current status: " + nativeStatus(state)
     }
 
@@ -340,11 +340,8 @@ private struct RequestReviewSheet: View {
                             .foregroundStyle(.secondary)
                     } else if question {
                         replyInput
-                    } else if request.flag("approvable") {
-                        Text("Approve Once permits the action described here. Deny Request refuses it.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("This engine accepts denials only.").foregroundStyle(.secondary)
+                    } else if !request.flag("approvable") {
+                        Text("This engine only lets you deny this request.").foregroundStyle(.secondary)
                     }
                     if !actionError.isEmpty {
                         Label(actionError, systemImage: "exclamationmark.circle")

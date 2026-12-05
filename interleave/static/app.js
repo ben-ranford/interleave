@@ -25,7 +25,7 @@ const statusNames = {
   uncertain: "Needs review", queued: "Queued", dispatching: "Dispatching",
   sent: "Sent", accepted: "Accepted", rejected: "Rejected",
 };
-const hiddenText = "Open the current launch URL from Interleave to reconnect.";
+const hiddenText = "Open the link printed by Interleave to reconnect.";
 let token = sessionStorage.getItem("interleave-token") || "";
 if (/^#[A-Za-z0-9_-]{43}$/.test(location.hash)) {
   token = location.hash.slice(1);
@@ -274,7 +274,7 @@ function renderRecovery() {
 }
 
 async function command(action, fields = {}, { showError = true } = {}) {
-  if (model.activeCommand) throw new Error("Another action is in progress. Try again in a moment.");
+  if (model.activeCommand) throw new Error("Wait for the current action to finish.");
   const changesState = !readActions.has(action);
   if (changesState && model.pendingCommand) throw new Error(reviewDelivery);
   const body = { action, op_id: crypto.randomUUID(), ...fields };
@@ -323,7 +323,7 @@ function onRecovered(body, result) {
     }
   }
   render();
-  notify(result?.status === "uncertain" ? result.detail : "The host confirmed the earlier action.");
+  notify(result?.status === "uncertain" ? result.detail : "Interleave confirmed your last action.");
 }
 
 async function checkDelivery() {
@@ -464,7 +464,7 @@ function engineChangeBlock(conversation) {
   if (!model.state.project?.available) return "Reopen the project to change engines.";
   if (model.pendingCommand) return "Check delivery for the last action first.";
   const status = latestRun(conversation.id)?.status;
-  if (activeStatuses.includes(status)) return "Available when the active run ends.";
+  if (activeStatuses.includes(status)) return "You can change engines when the current run ends.";
   if (status === "interrupted") return "Review the interrupted run first.";
   if (!workspaceEngines(conversation).some((route) => route.available && route.id !== conversation.engine)) {
     return "Set up another engine first.";
@@ -572,7 +572,7 @@ function renderBoard() {
   fragment.append(viewport);
   if (!hasCards && (model.engineFilter || statusFilter)) {
     const noMatches = node("div", "actions board-no-matches");
-    noMatches.append(node("p", "muted", "No activity matches these filters."), button("Clear filters", () => {
+    noMatches.append(node("p", "muted", "No results match these filters."), button("Clear filters", () => {
       model.engineFilter = "";
       model.statusFilter = "";
       render();
@@ -606,7 +606,7 @@ function renderHerdrSessions(manager) {
     return group;
   }
   if (manager.state !== "connected") {
-    group.append(node("p", "muted", manager.detail || "Connect to find the Herdr terminals running in this project."),
+    group.append(node("p", "muted", manager.detail || "Connect Herdr to list terminals for this project."),
       button("Connect Herdr…", () => {
         const content = node("div", "stack");
         const path = node("input");
@@ -664,7 +664,7 @@ function renderHerdrSessions(manager) {
   const controls = node("div", "actions");
   controls.append(confirmButton("New terminal", async () => {
     const result = requireResult(await command("herdr_start", connection));
-    notify(result.status === "uncertain" ? result.detail : "Terminal started. Choose Attach, then start your harness in the shell.");
+    notify(result.status === "uncertain" ? result.detail : "Terminal started. Choose Attach, then start your coding tool.");
   }), confirmButton("Disconnect Herdr", async () => {
     requireResult(await command("herdr_disconnect", connection));
     notify("Disconnected. Your terminals are still running.");
@@ -704,7 +704,7 @@ function renderData() {
   group.append(
     button("Export archive", openExport, { key: "export", disabled: !model.online || !model.state.conversations.length }),
     button("Import archive", () => $("import-file").click(), { key: "import", disabled: !model.online }),
-    node("p", "muted", "Archives open as read-only history."),
+    node("p", "muted", "Imported conversations are read-only."),
   );
   return group;
 }
@@ -830,7 +830,7 @@ function renderRequest(request, run, receipts, { review = false } = {}) {
   }
   article.append(properties);
   if (!isQuestion && !request.approvable) {
-    article.append(node("p", "muted", "This engine only accepts denial."));
+    article.append(node("p", "muted", "You can only deny this request."));
   }
   if (review) return article;
   const decisions = receipts.filter((receipt) => receipt.kind === "decision" &&
@@ -1131,7 +1131,7 @@ function confirmButton(title, operation, className = "button primary") {
 }
 
 function requireResult(value) {
-  if (!value) throw new Error("Another action is in progress. Try again in a moment.");
+  if (!value) throw new Error("Wait for the current action to finish.");
   return value.result;
 }
 
@@ -1301,7 +1301,7 @@ function openDispatch(item) {
   const conversation = conversationFor(item.conversation_id);
   const route = engine(conversation?.engine);
   if (!route?.available) {
-    notify(route?.detail || "The assigned engine is unavailable.");
+    notify(route?.detail || "The selected engine is unavailable.");
     return;
   }
   const content = node("div", "stack");
@@ -1355,7 +1355,7 @@ function openBoardEngine(conversation, displayedEngine) {
     const blocked = engineChangeBlock(current);
     if (blocked) throw new Error(blocked);
     if (current.engine !== conversation.engine) {
-      throw new Error("The task’s engine changed. Reopen engine selection.");
+      throw new Error("The task’s engine changed. Close this window and choose Change engine again.");
     }
     openHandoff(conversation.id, route.value, goal.value.trim(), true);
   });
@@ -1427,7 +1427,7 @@ async function openArtifact(path, page, expanded = false, listing) {
     const artifact = requireResult(await command("artifact_read", { path, page }));
     listing ??= model.state.artifacts.find((item) => item.path === path);
     if (listing && (listing.conversation_id || "") !== (artifact.conversation_id || "")) {
-      throw new Error("This path now refers to a file from a different source.");
+      throw new Error("The file source changed. Select the file again.");
     }
     const result = { ...artifact, imported: Boolean(artifact.conversation_id || artifact.imported) };
     inspectArtifact(result, !expanded);
@@ -1568,7 +1568,7 @@ function artifactContent(artifact, expanded = false) {
       }
     }
     content.append(
-      node("p", "muted", artifact.preview_detail || "Download the complete PDF to read it locally."),
+      node("p", "muted", artifact.preview_detail || "Download the PDF to read it."),
       button("Download PDF", () => {
         const bytes = Uint8Array.from(atob(artifact.data), (char) => char.charCodeAt(0));
         download(artifact.path.split("/").at(-1), bytes, "application/pdf");

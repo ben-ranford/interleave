@@ -195,7 +195,7 @@ private struct ArchiveImportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             DetailSheetHeader(title: "Import read-only history", description: item.name)
-            Text("Read-only history. Importing leaves runs and permissions untouched.")
+            Text("Import saves copies of the conversations and files listed below.")
             List(Array(item.body.rows("conversations").enumerated()), id: \.offset) { item in
                 Label(item.element.text("title"), systemImage: "bubble.left")
             }

@@ -3,7 +3,7 @@ import SwiftUI
 struct HarnessSetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Set up your engine, then choose it in New Run. Review the account and model before you send a task.")
+            Text("Choose an engine in New Task. Check its account and model before sending.")
                 .fixedSize(horizontal: false, vertical: true)
 
             DisclosureGroup("Setup instructions") {
@@ -13,7 +13,7 @@ struct HarnessSetupView: View {
                     setup("Grok", detail: "Set `XAI_API_KEY`. To use a different model, set `INTERLEAVE_GROK_MODEL`.")
                     setup("Google Antigravity", detail: "Install `google-antigravity==0.1.24` in a Python environment. Set `GEMINI_API_KEY` and point `INTERLEAVE_ANTIGRAVITY_PYTHON` to that environment’s Python executable.")
                     Divider()
-                    Text("If you set keys or paths in your shell, quit Interleave and run this command from the same shell. Open your project again to check which engines are ready.")
+                    Text("If you set keys or paths in Terminal, quit Interleave and run this command in the same shell.")
                     Text(verbatim: "/Applications/Interleave.app/Contents/MacOS/InterleaveMac")
                         .font(.system(.callout, design: .monospaced))
                         .textSelection(.enabled)
