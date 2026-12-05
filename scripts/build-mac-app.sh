@@ -8,8 +8,9 @@ fi
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 package="$root/native"
-output="$root/dist"
+output=${INTERLEAVE_MAC_OUTPUT_DIR:-"$root/dist"}
 target="$output/Interleave.app"
+universal=${INTERLEAVE_MAC_UNIVERSAL:-0}
 
 version=$(sed -nE 's/^__version__ = "([0-9]+[.][0-9]+[.][0-9]+)"$/\1/p' "$root/interleave/__init__.py")
 if [ -z "$version" ]; then
@@ -59,11 +60,30 @@ fi
 if [ -n "${INTERLEAVE_MAC_CASK_PYTHON:-}" ]; then
     set -- "$@" --scratch-path "$staging/swift-build"
 fi
-swift build --package-path "$package" --configuration release "$@" --product InterleaveMac
-binary_dir=$(swift build --package-path "$package" --configuration release "$@" --show-bin-path)
 bundle="$staging/Interleave.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-install -m 755 "$binary_dir/InterleaveMac" "$bundle/Contents/MacOS/InterleaveMac"
+app_binary="$bundle/Contents/MacOS/InterleaveMac"
+if [ "$universal" = 1 ]; then
+    for architecture in arm64 x86_64; do
+        triple="$architecture-apple-macosx14.0"
+        scratch="$staging/swift-$architecture"
+        swift build --package-path "$package" --configuration release "$@" \
+            --triple "$triple" --scratch-path "$scratch" --product InterleaveMac
+        binary_dir=$(swift build --package-path "$package" --configuration release "$@" \
+            --triple "$triple" --scratch-path "$scratch" --show-bin-path)
+        install -m 755 "$binary_dir/InterleaveMac" "$staging/InterleaveMac-$architecture"
+    done
+    xcrun lipo -create "$staging/InterleaveMac-arm64" "$staging/InterleaveMac-x86_64" -output "$app_binary"
+    architectures=$(xcrun lipo -archs "$app_binary")
+    case "$architectures" in
+        "arm64 x86_64"|"x86_64 arm64") ;;
+        *) printf '%s\n' 'Expected an app for Apple silicon and Intel Macs.' >&2; exit 1 ;;
+    esac
+else
+    swift build --package-path "$package" --configuration release "$@" --product InterleaveMac
+    binary_dir=$(swift build --package-path "$package" --configuration release "$@" --show-bin-path)
+    install -m 755 "$binary_dir/InterleaveMac" "$app_binary"
+fi
 install -m 644 "$package/Resources/Interleave.icns" "$bundle/Contents/Resources/Interleave.icns"
 
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
@@ -105,7 +125,10 @@ PLIST
 plist="$bundle/Contents/Info.plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$plist"
 plutil -insert CFBundleVersion -string "$version" "$plist"
-if [ -n "${INTERLEAVE_MAC_CASK_PYTHON:-}" ]; then
+if [ "$universal" = 1 ]; then
+    /bin/sh "$root/scripts/build-cask-host.sh" --homebrew-macos "$bundle/Contents/Resources/host"
+    plutil -insert InterleaveBundledHost -bool YES "$plist"
+elif [ -n "${INTERLEAVE_MAC_CASK_PYTHON:-}" ]; then
     /bin/sh "$root/scripts/build-cask-host.sh" "$INTERLEAVE_MAC_CASK_PYTHON" "$bundle/Contents/Resources/host"
     plutil -insert InterleaveBundledHost -bool YES "$plist"
 elif [ "${INTERLEAVE_MAC_HOMEBREW:-0}" = 1 ]; then

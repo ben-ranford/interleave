@@ -1,0 +1,174 @@
+name: Sign and notarize macOS release
+
+on:
+  workflow_run:
+    workflows: [Mac release signal]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag, for example v1.6.0
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: notarize-macos-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  WORKFLOW_COMMIT: ${{ github.workflow_sha }}
+  MANUAL_TAG: ${{ inputs.tag }}
+
+jobs:
+  resolve:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' &&
+          (github.event_name == 'workflow_dispatch' || (
+            github.event.workflow_run.event == 'release' &&
+            github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.head_repository.full_name == github.repository
+          )) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      release_id: ${{ steps.release.outputs.release_id }}
+      already_uploaded: ${{ steps.release.outputs.already_uploaded }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Verify release and tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/notarization-release.py
+
+  build:
+    needs: resolve
+    if: ${{ needs.resolve.outputs.already_uploaded == 'false' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      payload_sha256: ${{ steps.archive.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
+      - name: Build a universal app
+        run: ./scripts/build-notarization-payload.sh "$RUNNER_TEMP/interleave-build"
+      - name: Archive the app
+        id: archive
+        run: |
+          /usr/bin/ditto -c -k --norsrc --keepParent "$RUNNER_TEMP/interleave-build/Interleave.app" "$RUNNER_TEMP/unsigned.zip"
+          /usr/bin/shasum -a 256 "$RUNNER_TEMP/unsigned.zip" | awk '{print "sha256=" $1}' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: unsigned-macos-${{ needs.resolve.outputs.commit }}
+          path: ${{ runner.temp }}/unsigned.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  sign:
+    needs: [resolve, build]
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    environment: macos-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Recheck the source before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: python3 -I scripts/notarization-release.py --source-only --expected-commit "$RELEASE_COMMIT"
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: unsigned-macos-${{ needs.resolve.outputs.commit }}
+          path: ${{ runner.temp }}/unsigned-macos
+      - name: Validate the app as data
+        env:
+          PAYLOAD_SHA256: ${{ needs.build.outputs.payload_sha256 }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          ./scripts/verify-notarization-payload.sh "$RUNNER_TEMP/unsigned-macos/unsigned.zip" "$PAYLOAD_SHA256" "$RELEASE_VERSION" "$RUNNER_TEMP/validated"
+      - name: Verify Apple's Developer ID intermediate
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 25 --output "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          printf '%s  %s\n' f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a "$RUNNER_TEMP/DeveloperIDG2CA.cer" | shasum -a 256 -c -
+      - name: Sign, notarize and staple the app
+        env:
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: ./scripts/sign-notarize-macos.sh "$RUNNER_TEMP/validated/Interleave.app" "$RELEASE_VERSION" "$RUNNER_TEMP/notarized" "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: notarized-macos-${{ needs.resolve.outputs.commit }}
+          path: ${{ runner.temp }}/notarized/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [resolve, sign]
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: notarized-macos-${{ needs.resolve.outputs.commit }}
+          path: ${{ runner.temp }}/notarized
+      - name: Publish the stapled archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+          RELEASE_ID: ${{ needs.resolve.outputs.release_id }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          python3 -I scripts/notarization-release.py --expected-commit "$RELEASE_COMMIT" --expected-release "$RELEASE_ID"
+          cd "$RUNNER_TEMP/notarized"
+          archive="Interleave-$RELEASE_VERSION-macOS.zip"
+          printf '%s  %s\n' "$(sha256sum "$archive" | cut -d ' ' -f 1)" "$archive" | cmp - "$archive.sha256"
+          for asset in "$archive" "$archive.sha256"; do
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate --jq '.[] | [.name,.id] | @tsv' |
+              awk -F '\t' -v name="$asset" '$1 == name {print $2}')
+            if [ -n "$existing" ]; then
+              asset_id="$existing"
+            else
+              asset_id=$(gh api --method POST \
+                "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$asset" \
+                -H 'Content-Type: application/octet-stream' --input "$asset" --jq .id)
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/retrieved-asset"
+            cmp "$asset" "$RUNNER_TEMP/retrieved-asset"
+          done
+          cd "$GITHUB_WORKSPACE"
+          python3 -I scripts/notarization-release.py --expected-commit "$RELEASE_COMMIT" --expected-release "$RELEASE_ID"

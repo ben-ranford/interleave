@@ -10,7 +10,7 @@ Use Homebrew on Mac or Linux.
 brew install ben-ranford/tap/interleave
 ```
 
-On macOS 14 or later, Homebrew compiles Interleave with Xcode or the Command Line Tools and installs it in Applications. Homebrew also installs the Python runtime for the local host.
+On macOS 14 or later, Homebrew installs the signed and notarized Interleave app in Applications. Homebrew also installs the Python runtime for the local host.
 
 - On Mac, open **Interleave** from Applications or run `interleave-mac`.
 - For the browser workbench, run `interleave --demo` on Mac or Linux. The Python wheel from GitHub Releases also installs the host and browser workbench on Python 3.11 or later.

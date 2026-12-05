@@ -1,0 +1,15 @@
+name: Mac release signal
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: ${{ github.event.release.draft == false && github.event.release.prerelease == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: 'true'
