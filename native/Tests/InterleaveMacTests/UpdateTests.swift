@@ -75,6 +75,51 @@ struct UpdateTests {
         #expect(requests == 2)
     }
 
+    @MainActor @Test(.timeLimit(.minutes(1)))
+    func anEarlyTimerWakeAfterClockRollbackRearmsTheCheck() async throws {
+        let (defaults, key) = try preferences()
+        defer { defaults.removePersistentDomain(forName: key) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let payload = try releaseData("1.6.0")
+        let due = Date(timeIntervalSince1970: 1000 + 24 * 60 * 60)
+        var clock = Date(timeIntervalSince1970: 1000)
+        var requests = 0
+        let waits = AsyncStream<Duration>.makeStream()
+        defer { waits.continuation.finish() }
+        var wakeCount = 0
+        let model = UpdateModel(
+            currentVersion: "1.6.0",
+            preferences: defaults,
+            now: { clock },
+            driver: UpdateInstallDriver(directory: directory),
+            sleep: { delay in
+                wakeCount += 1
+                waits.continuation.yield(delay)
+                if wakeCount == 1 {
+                    clock = due.addingTimeInterval(-120)
+                } else {
+                    try await Task.sleep(for: .seconds(60))
+                }
+            },
+            fetch: {
+                requests += 1
+                return payload
+            }
+        )
+        let manualResult = await model.check(manual: true)
+        #expect(manualResult == .upToDate)
+        clock = due.addingTimeInterval(-60)
+        model.start()
+        defer { model.automaticallyChecks = false }
+
+        var iterator = waits.stream.makeAsyncIterator()
+        let firstWait = await iterator.next()
+        let rearmedWait = await iterator.next()
+        #expect(firstWait == .seconds(60))
+        #expect(rearmedWait == .seconds(120))
+        #expect(requests == 1)
+    }
+
     @MainActor @Test func retrySpacingAndLastCheckSurviveRelaunch() async throws {
         let (defaults, key) = try preferences()
         defer { defaults.removePersistentDomain(forName: key) }

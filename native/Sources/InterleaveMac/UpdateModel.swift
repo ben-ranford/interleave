@@ -46,6 +46,7 @@ final class UpdateModel: ObservableObject {
     private let preferences: UserDefaults
     private let now: () -> Date
     private let fetch: () async throws -> Data
+    private let sleep: (Duration) async throws -> Void
     private let driver: UpdateInstallDriver
     private var automaticCheck: Task<Void, Never>?
     private var routeCheck: Task<Void, Never>?
@@ -57,13 +58,16 @@ final class UpdateModel: ObservableObject {
         currentVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
         preferences: UserDefaults = .standard,
         now: @escaping () -> Date = { .now },
+        driver: UpdateInstallDriver = UpdateInstallDriver(),
+        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         fetch: @escaping () async throws -> Data = UpdateReleaseRequest.data
     ) {
         self.currentVersion = currentVersion
         self.preferences = preferences
         self.now = now
         self.fetch = fetch
-        driver = UpdateInstallDriver()
+        self.driver = driver
+        self.sleep = sleep
         automaticallyChecks = preferences.object(forKey: Key.automatic) as? Bool ?? true
         lastChecked = preferences.object(forKey: Key.lastChecked) as? Date
         nextAutomaticCheck = preferences.object(forKey: Key.nextAutomatic) as? Date
@@ -95,14 +99,19 @@ final class UpdateModel: ObservableObject {
         scheduleAutomaticCheck()
     }
 
-    func check(manual: Bool) async {
-        guard !isChecking, !installing else { return }
+    @discardableResult
+    func check(manual: Bool) async -> Status? {
+        guard !isChecking, !installing else { return nil }
         guard let current = StableUpdateVersion(currentVersion) else {
             status = .failed("Interleave couldn’t read its installed version.")
-            return
+            return status
         }
         if !manual {
-            guard automaticallyChecks, nextAutomaticCheck.map({ now() >= $0 }) ?? true else { return }
+            guard automaticallyChecks else { return nil }
+            if let nextAutomaticCheck, now() < nextAutomaticCheck {
+                scheduleAutomaticCheck()
+                return nil
+            }
         }
         let previous = status
         status = .checking
@@ -128,7 +137,7 @@ final class UpdateModel: ObservableObject {
             if Task.isCancelled {
                 status = previous
                 scheduleAutomaticCheck()
-                return
+                return nil
             }
             let count = min(failureCount + 1, 4)
             let retryIntervals: [TimeInterval] = [15 * 60, 60 * 60, 4 * 60 * 60, 24 * 60 * 60]
@@ -137,6 +146,7 @@ final class UpdateModel: ObservableObject {
         }
         if manual { AccessibilityNotification.Announcement(status.title).post() }
         scheduleAutomaticCheck()
+        return status
     }
 
     func offerAvailableUpdate() {
@@ -232,13 +242,12 @@ final class UpdateModel: ObservableObject {
     private func scheduleAutomaticCheck() {
         automaticCheck?.cancel()
         guard started, automaticallyChecks, StableUpdateVersion(currentVersion) != nil else { return }
-        let delay = max(0, nextAutomaticCheck?.timeIntervalSince(now()) ?? 0)
-        automaticCheck = Task { [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(delay))
-            } catch { return }
-            guard let self else { return }
-            // A user-initiated check resets the check time when it completes.
+        let remaining = nextAutomaticCheck?.timeIntervalSince(now()) ?? 0
+        // Recheck the wall clock periodically, even if the stored deadline is far away.
+        let delay = Duration.seconds(min(60 * 60, max(0, remaining)))
+        automaticCheck = Task { [weak self, sleep] in
+            do { try await sleep(delay) } catch { return }
+            guard !Task.isCancelled, let self else { return }
             await check(manual: false)
         }
     }

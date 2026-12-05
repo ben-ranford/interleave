@@ -1,20 +1,47 @@
+import AppKit
 import SwiftUI
+
+@MainActor
+func updatePresentationWindow() -> NSWindow? {
+    var window = NSApp.mainWindow ?? NSApp.keyWindow
+    while let parent = window?.sheetParent { window = parent }
+    return window
+}
 
 struct UpdateCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var updates: UpdateModel
-    let openSettings: () -> Void
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") {
-                openSettings()
-                openWindow(id: "workbench")
-                NSApplication.shared.activate()
-                Task { await updates.check(manual: true) }
+                if updatePresentationWindow() == nil { openWindow(id: "workbench") }
+                Task { await checkForUpdates() }
             }
             .disabled(updates.isChecking || updates.installing)
         }
+    }
+
+    @MainActor
+    private func checkForUpdates() async {
+        guard let result = await updates.check(manual: true) else { return }
+        let detail: String
+        switch result {
+        case .upToDate:
+            detail = "Interleave \(updates.currentVersion) is the latest version."
+        case .failed(let message):
+            detail = message
+        default:
+            return
+        }
+        guard let window = updatePresentationWindow() else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = result.title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        // AppKit queues a standard alert behind any sheet already attached to this window.
+        alert.beginSheetModal(for: window, completionHandler: nil)
     }
 }
 

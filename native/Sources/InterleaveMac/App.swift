@@ -45,7 +45,7 @@ struct InterleaveApp: App {
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
-            UpdateCommands(updates: updates) { destination = .settings }
+            UpdateCommands(updates: updates)
             GettingStartedCommands {
                 navigate(to: .board)
             }
@@ -134,6 +134,7 @@ private struct AppShell: View {
     @State private var editor: ProjectEditor?
     @State private var activeProjectID: UUID?
     @State private var missingFolderProject: MissingFolder?
+    @State private var showingUpdateOffer = false
     @AppStorage(WorkingProjects.storageKey) private var workingProjectData = Data()
 
     private struct MissingFolder: Identifiable {
@@ -265,7 +266,20 @@ private struct AppShell: View {
             .padding(24)
             .frame(width: 440)
         }
-        .sheet(isPresented: Binding(get: { updates.offeredRelease != nil }, set: { if !$0 { updates.later() } })) {
+        .task(id: updates.offeredRelease) {
+            guard updates.offeredRelease != nil else {
+                showingUpdateOffer = false
+                return
+            }
+            guard !showingUpdateOffer else { return }
+            // A check can finish while a project or draft editor is already open.
+            while updatePresentationWindow()?.attachedSheet != nil || NSApp.modalWindow != nil {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            showingUpdateOffer = true
+        }
+        .sheet(isPresented: $showingUpdateOffer, onDismiss: { updates.later() }) {
             if let release = updates.offeredRelease {
                 UpdateOfferView(
                     release: release,
