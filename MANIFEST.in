@@ -9,5 +9,6 @@ include scripts/build-notarization-payload.sh
 include scripts/notarization-release.py
 include native/Package.swift
 include native/Resources/Interleave.icns
+include native/Resources/update-interleave.sh
 recursive-include native/Sources *.swift
 recursive-include native/Tests *.swift

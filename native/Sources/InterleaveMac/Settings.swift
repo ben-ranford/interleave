@@ -13,7 +13,6 @@ struct MacSettings: View {
         var id: URL { url }
     }
 
-    private var projectOpen: Bool { !host.snapshot.obj("project").rowID.isEmpty }
     private var connected: Bool { host.phase == "online" }
     private var engines: [JSONObject] { host.snapshot.rows("engines") }
 
@@ -21,6 +20,8 @@ struct MacSettings: View {
         Form {
             ScreenHeading("Settings", subtitle: "")
                 .listRowBackground(Color.clear)
+
+            UpdateSettingsSection()
 
             Section("Coding Tools") {
                 HarnessSetupView()
@@ -80,7 +81,7 @@ struct MacSettings: View {
                 AdaptiveControls {
                     Button("New Project…", action: chooseProject)
                     Button("Open Offline Demo", action: openDemo)
-                    if projectOpen || connected {
+                    if host.hasOpenWorkspace {
                         Button("Close Project", action: closeProject)
                     }
                 }
