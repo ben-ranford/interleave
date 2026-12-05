@@ -151,6 +151,12 @@ record_result() {
     /bin/mv -f -- "$state/result" "$storage/last-result"
 }
 
+interleave_is_closed() {
+    local status=0
+    /usr/bin/pgrep -x -u "$(/usr/bin/id -u)" InterleaveMac >/dev/null || status=$?
+    [[ "$status" == 1 ]]
+}
+
 open_app() {
     bounded 20 /usr/bin/open "$app"
 }
@@ -188,6 +194,11 @@ install() {
         verified_version=$version
         outcome=installed
     elif owns_installation "$current" && read_cask && matches_offer && offer_cache >/dev/null; then
+        if ! interleave_is_closed; then
+            record_result anotherInstance
+            /bin/rm -rf -- "$lock" "$state"
+            return 1
+        fi
         bounded 180 "$brew" upgrade --cask --appdir "$appdir" --no-quit --require-sha "$cask"
         if owns_installation "$version" && verify_app "$app" "$version" "$team"; then
             verified_version=$version

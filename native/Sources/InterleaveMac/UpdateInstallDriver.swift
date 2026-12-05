@@ -17,6 +17,7 @@ struct UpdateInstallDriver: Sendable {
 
     private enum Failure: String, LocalizedError {
         case busy
+        case anotherInstance
         case offer
         case owner
         case tap
@@ -29,6 +30,7 @@ struct UpdateInstallDriver: Sendable {
         var errorDescription: String? {
             switch self {
             case .busy: "An update is already running."
+            case .anotherInstance: "Close the other Interleave window and try again."
             case .offer: "The available update changed. Check for updates again."
             case .owner: "Homebrew could not verify this installation. Open the release page to update."
             case .tap: "Homebrew has not picked up this release yet. Try again in a few minutes."
