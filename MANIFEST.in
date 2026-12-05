@@ -6,6 +6,7 @@ recursive-include tests *.py *.mjs
 include scripts/build-mac-app.sh
 include scripts/build-cask-host.sh
 include scripts/build-notarization-payload.sh
+include scripts/notarization-release.py
 include native/Package.swift
 include native/Resources/Interleave.icns
 recursive-include native/Sources *.swift
