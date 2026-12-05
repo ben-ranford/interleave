@@ -50,7 +50,7 @@ You can leave an Inbox request pending while you step away. Before leaving, note
 - If it is pending, read the current request, target, and scope before choosing an action.
 - If it was already decided, open its receipt. A delivered receipt records that the adapter wrote the response to the provider connection. Check the provider or the project working copy for the result.
 - If it expired or was withdrawn, check the run. Review any new request separately.
-- If delivery is uncertain, check the receipt and any available provider evidence before taking another action. Reconciliation records your review.
+- If delivery is uncertain, check the receipt and any available provider evidence before taking another action. After checking the outcome, choose **Mark as Reviewed**.
 
 Herdr prompts stay in the attached terminal. To return to one, find the project terminal on the Board and attach again.
 
@@ -71,7 +71,7 @@ The default state directory is `~/.local/state/interleave`. When `XDG_STATE_HOME
 
 Reloading or closing the browser leaves the current host running. To reopen an active host from another tab, use its current launch URL. After stopping a host, run the same command with the same project and database, then open the new launch URL.
 
-A host restart marks in-flight runs **Interrupted**. If the database records a dispatch attempt without a definite outcome, the queue marks it **Uncertain**. Inspect the receipts and verify the prior outcome at the provider if possible. Use **Reconcile** to record that you reviewed it. To try the task again, create or dispatch a follow-up explicitly. Interleave does not replay interrupted requests or transfers.
+A host restart marks in-flight runs **Interrupted**. If the database records a dispatch attempt without a definite outcome, the queue marks it **Needs review**. Inspect the receipts and verify the prior outcome at the provider if possible. Choose **Review Outcome…**, then **Mark as Reviewed**. To try the task again, create or dispatch a follow-up explicitly. Interleave does not replay interrupted requests or transfers.
 
 ## Back up and restore a project database
 
