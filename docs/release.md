@@ -49,9 +49,27 @@ shasum -a 256 dist/interleave.spdx.json >> dist/SHA256SUMS
 
 Record which engine operations passed offline fixtures and which passed live provider checks. If attaching a signature, verify it against the release maintainer's published identity. A checksum is an integrity check.
 
+## Sign the macOS release
+
+The macOS release ZIP contains a universal app for Apple silicon and Intel. The app uses Homebrew Python 3.13. Its Developer ID signature identifies the Apple Developer team that published it.
+
+The maintainer sets five Actions secrets in the **macos-signing** GitHub environment. Restrict the environment to the **main** branch. Use GitHub-hosted macOS runners. Anyone who can change the signing workflow on that branch can change how it uses the credentials.
+
+| Environment secret | What to store |
+| --- | --- |
+| `DEVELOPER_ID_P12_BASE64` | Base64 of the password-protected Developer ID Application identity exported from Keychain Access |
+| `DEVELOPER_ID_P12_PASSWORD` | The password for that export |
+| `NOTARY_KEY_P8_BASE64` | Base64 of the App Store Connect team API key downloaded from Apple |
+| `NOTARY_KEY_ID` | The Key ID shown for that key |
+| `NOTARY_ISSUER_ID` | The Issuer ID shown on the Team Keys page |
+
+To replace a credential, use `gh secret set NAME --repo ben-ranford/interleave --env macos-signing` in your terminal. For a file secret, pipe the output of `base64 -i /path/to/file` into that command. For a password or identifier, use the interactive prompt. Store the original files and the export password in your credential vault. [Apple Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) · [App Store Connect team keys](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/)
+
+For a new release, tag the reviewed commit on `main` and prepare the GitHub release as a draft. Start **Sign and notarize macOS release** on `main` with the version tag. The job signs the app with hardened runtime and a timestamp, submits it to Apple, staples the ticket, and verifies the app. The resulting ZIP and checksum belong to the release. Publish the draft after checking the release assets. If Apple rejects the submission, keep the draft and fix the reported issue before distribution. [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/)
+
 ## Verify the Homebrew release
 
-The tap cask uses a checksum-pinned GitHub source archive. On Mac it compiles the Swift app and installs the bundle in Applications. The app contains the matching host and uses Homebrew’s Python runtime. On Linux the cask installs the command-line host and browser workbench.
+For a notarized release, pin the macOS cask to the SHA-256 of the stapled ZIP. Install its app directly in Applications so the signature and ticket survive installation. On Linux, pin the GitHub source archive and install the command-line host and browser workbench.
 
 ```sh
 brew install ben-ranford/tap/interleave
