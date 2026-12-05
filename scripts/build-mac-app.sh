@@ -6,7 +6,7 @@ if [ "$(uname -s)" != Darwin ]; then
     exit 1
 fi
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 package="$root/native"
 output=${INTERLEAVE_MAC_OUTPUT_DIR:-"$root/dist"}
 target="$output/Interleave.app"
@@ -85,6 +85,7 @@ else
     install -m 755 "$binary_dir/InterleaveMac" "$app_binary"
 fi
 install -m 644 "$package/Resources/Interleave.icns" "$bundle/Contents/Resources/Interleave.icns"
+install -m 644 "$package/Resources/update-interleave.sh" "$bundle/Contents/Resources/update-interleave.sh"
 
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

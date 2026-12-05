@@ -82,7 +82,7 @@ final class HostModel: ObservableObject {
     private var workspace: Workspace?
     private var generation = 0
     private var revision = 0
-    private var process: HostProcess?
+    @Published private var process: HostProcess?
     private var client: HostClient?
     private var startupDeadline: Task<Void, Never>?
     private var polls: Task<Void, Never>?
@@ -147,6 +147,12 @@ final class HostModel: ObservableObject {
         let folder = stateDirectory.appendingPathComponent("projects", isDirectory: true)
         let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         return files?.contains { $0.hasSuffix(".sqlite3") } == true
+    }
+
+    var hasOpenWorkspace: Bool { workspace != nil }
+
+    var canInstallUpdate: Bool {
+        !hasOpenWorkspace && process == nil && !busy && !pending
     }
 
     var projectFolder: URL? {

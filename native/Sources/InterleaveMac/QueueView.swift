@@ -18,6 +18,8 @@ final class WorkbenchDrafts: ObservableObject {
     @Published private var drafts: [Scope: FollowUpDraft] = [:]
     private var submissions: [Scope: FollowUpDraft] = [:]
 
+    var hasUnsavedChanges: Bool { !drafts.isEmpty || !submissions.isEmpty }
+
     func restore(_ scope: Scope, saved: FollowUpDraft) -> FollowUpDraft {
         guard let draft = drafts[scope], draft.text != saved.text else { return saved }
         return draft

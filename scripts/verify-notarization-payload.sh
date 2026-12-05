@@ -20,7 +20,7 @@ from zipfile import ZipFile
 
 resource = re.compile(
     r"Interleave\.app/Contents/(?:Info\.plist|MacOS/InterleaveMac|"
-    r"_CodeSignature/CodeResources|Resources/(?:Interleave\.icns|"
+    r"_CodeSignature/CodeResources|Resources/(?:Interleave\.icns|update-interleave\.sh|"
     r"host/(?:bin/interleave|python-path|interleave/(?:[a-z_]+\.py|pdf_render\.swift|"
     r"static/[a-z_.-]+\.(?:css|html|js)))))"
 )
@@ -53,6 +53,10 @@ with ZipFile(sys.argv[1]) as archive:
     }
     if any(plist.get(key) != value for key, value in expected.items()):
         raise SystemExit("The app's metadata does not match the release.")
+    if tuple(map(int, sys.argv[2].split("."))) >= (1, 6, 0):
+        helper = archive.getinfo("Interleave.app/Contents/Resources/update-interleave.sh")
+        if helper.file_size < 1 or helper.external_attr >> 16 & 0o111:
+            raise SystemExit("The app is missing its sealed update helper.")
     if archive.read("Interleave.app/Contents/Resources/host/python-path") != b"--homebrew-macos\n":
         raise SystemExit("The app does not use the portable Homebrew launcher.")
 PY
