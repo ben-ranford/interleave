@@ -243,6 +243,130 @@ async function verifyBoard(browser, url, liveSnapshot) {
 }
 
 const host = launchHost();
+async function verifyHerdrTasks(browser, url, demoSnapshot) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const project = { ...demoSnapshot.project, name: "Juniper project" };
+  const engines = [
+    { id: "herdr-codex", name: "Codex in Herdr", account: "Herdr", available: true },
+    { id: "herdr-claude", name: "Claude Code in Herdr", account: "Herdr", available: true },
+  ];
+  const task = {
+    run_id: "herdr-run", terminal: "t42", status: "awaiting_input", reported_status: "blocked",
+    detail: "The agent is waiting in its terminal.", can_reply: true, can_read: true, can_attach: true, can_stop: true,
+  };
+  const conversation = { id: "herdr-conversation", title: "Check the Juniper labels", engine: engines[1].id };
+  const run = { id: task.run_id, conversation_id: conversation.id, engine: conversation.engine, status: task.status };
+  const queued = {
+    id: "herdr-queued", conversation_id: conversation.id, status: "queued", position: 1, text: "Check the count next.",
+  };
+  let snapshot = {
+    ...demoSnapshot, project, engines, runs: [], conversations: [], requests: [], receipts: [], events: [], queue: [],
+    herdr_agent_tasks: [],
+  };
+  const commands = [];
+  let rejectFollowUp = true;
+  await page.route("**/api/state", (route) => route.fulfill({ json: snapshot }));
+  await page.route("**/api/command", async (route) => {
+    const body = route.request().postDataJSON();
+    const { op_id, ...command } = body;
+    assert.ok(op_id);
+    commands.push(command);
+    let result;
+    switch (command.action) {
+      case "start":
+        snapshot = { ...snapshot, conversations: [conversation], runs: [run], queue: [queued], herdr_agent_tasks: [task] };
+        result = { run_id: run.id, conversation_id: conversation.id };
+        break;
+      case "herdr_agent_reply":
+        if (rejectFollowUp) {
+          rejectFollowUp = false;
+          return route.fulfill({ status: 409, json: { error: "The agent is busy. Try again when it is ready." } });
+        }
+        snapshot.events = [{ id: 1, run_id: run.id, kind: "user", text: command.text }];
+        result = { status: "accepted" };
+        break;
+      case "herdr_agent_output":
+      case "herdr_agent_attachment":
+        assert.equal(await page.evaluate(() => Object.keys(sessionStorage)
+          .some((key) => key.startsWith("interleave-pending-"))), false);
+        result = command.action === "herdr_agent_output" ? { text: "<strong>Terminal response</strong>" }
+          : { terminal: task.terminal, attach_command: "HC_SOCKET='/tmp/herdr.sock' hc attach t42" };
+        break;
+      default:
+        throw new Error("Unexpected Herdr test command " + command.action);
+    }
+    return route.fulfill({ json: { result, state: snapshot } });
+  });
+  try {
+    await page.goto(url);
+    await page.getByText("Host online", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "New task", exact: true }).click();
+    const engine = page.getByLabel("Engine", { exact: true });
+    assert.deepEqual(await engine.locator("option").allTextContents(), [
+      "Select engine", "Codex in Herdr", "Claude Code in Herdr",
+    ]);
+    await engine.selectOption("herdr-claude");
+    await page.locator("#prompt").fill(conversation.title);
+    await page.getByRole("button", { name: "Start task", exact: true }).click();
+    const card = page.locator("#board-lane-waiting .row").filter({ hasText: conversation.title });
+    await card.getByText(/Agent blocked/).waitFor();
+    await card.click();
+    const header = page.locator("#bench-header");
+    await header.getByText(task.detail).waitFor();
+    await page.locator("#show-queue").click();
+    const dispatch = page.locator("#follow-up-herdr-queued").getByRole("button", { name: "Dispatch" });
+    assert.equal(await dispatch.isDisabled(), true);
+    const viewOutput = header.getByRole("button", { name: "View terminal output" });
+    await viewOutput.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("<strong>Terminal response</strong>", { exact: true }).waitFor();
+    assert.equal(await dialog.locator("pre strong").count(), 0);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await viewOutput.and(page.locator(":focus")).waitFor();
+    const attach = header.getByRole("button", { name: "Attach to terminal…" });
+    await attach.click();
+    await dialog.getByText("HC_SOCKET='/tmp/herdr.sock' hc attach t42", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await attach.and(page.locator(":focus")).waitFor();
+
+    await header.getByRole("button", { name: "Send follow-up…" }).click();
+    const reply = dialog.getByLabel("Follow-up for t42");
+    assert.equal(await reply.evaluate((element) => element === document.activeElement), true);
+    await reply.fill("Use the Juniper label.");
+    assert.equal(commands.filter((command) => command.action === "herdr_agent_reply").length, 0);
+    await dialog.getByRole("button", { name: "Send follow-up", exact: true }).click();
+    await dialog.getByRole("alert").getByText("The agent is busy. Try again when it is ready.").waitFor();
+    assert.equal(await reply.inputValue(), "Use the Juniper label.");
+    await dialog.getByRole("button", { name: "Send follow-up", exact: true }).click();
+    await page.locator("#timeline-content").getByText("Use the Juniper label.", { exact: true }).waitFor();
+
+    snapshot = {
+      ...snapshot, runs: [{ ...run, status: "ended" }],
+      herdr_agent_tasks: [{ ...task, status: "ended", detail: "The Herdr terminal ended.",
+        can_reply: false, can_read: true, can_attach: false, can_stop: false }],
+    };
+    await header.getByText("Session ended", { exact: true }).waitFor();
+    assert.equal(await header.getByRole("button", { name: "Send follow-up…" }).count(), 0);
+    assert.equal(await header.getByRole("button", { name: "Attach to terminal…" }).count(), 0);
+    assert.equal(await dispatch.isEnabled(), true);
+    await header.getByRole("button", { name: "View terminal output" }).click();
+    await dialog.getByText("<strong>Terminal response</strong>", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.locator("#board-lane-done .row").filter({ hasText: conversation.title }).getByText("Session ended").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.deepEqual(commands, [
+      { action: "start", engine: engines[1].id, text: conversation.title, expected_account: "Herdr", expected_model: "" },
+      { action: "herdr_agent_output", run_id: run.id },
+      { action: "herdr_agent_attachment", run_id: run.id },
+      { action: "herdr_agent_reply", run_id: run.id, text: "Use the Juniper label." },
+      { action: "herdr_agent_reply", run_id: run.id, text: "Use the Juniper label." },
+      { action: "herdr_agent_output", run_id: run.id },
+    ]);
+  } finally {
+    await page.close();
+  }
+}
+
 let browser;
 try {
   const url = await launchUrl(host);
@@ -268,7 +392,9 @@ try {
   desktop.on("pageerror", (error) => errors.push(error.message));
   await desktop.goto(url);
   await desktop.getByText("Host online", { exact: true }).waitFor();
-  await verifyBoard(browser, url, await queryState());
+  const demoSnapshot = await queryState();
+  await verifyBoard(browser, url, demoSnapshot);
+  await verifyHerdrTasks(browser, url, demoSnapshot);
   assert.equal(new URL(desktop.url()).hash, "");
   await desktop.getByRole("link", { name: "Skip to content" }).focus();
   await desktop.keyboard.press("Enter");

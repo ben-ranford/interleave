@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import tomllib
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -25,6 +26,18 @@ _SESSION_LIST_LIMIT = 2 * 1024 * 1024
 _LIST_TIME_LIMIT = 4
 _WRITE_TIME_LIMIT = 4
 _NAME = re.compile(r"[a-z0-9_.-]{1,32}")
+_AGENT_LABEL = "interleave-agent"
+_AGENT_BINDING = re.compile(r"[0-9a-f]{32}")
+_AGENT_NAMES = ("codex", "claude")
+_AGENT_TEXT_LIMIT = 48_000
+_AGENT_RESPONSE_LIMIT = 512 * 1024
+_AGENT_SCREEN_LIMIT = 16_000
+_AGENT_SCREEN_LINES = 30
+_AGENT_SEND_TIME_LIMIT = 8
+_TERMINAL_ESCAPE = re.compile(
+    r"\x1b(?:\][^\x1b\x07]*(?:\x07|\x1b\\|$)|[PX^_][^\x1b]*(?:\x1b\\|$)"
+    r"|\[[0-?]*[ -/]*[@-~]|[ -/]*[@-~])"
+)
 
 
 def default_endpoint(*, read_config=True):
@@ -153,6 +166,21 @@ class HerdrProject:
         )
 
 
+def _managed_terminal(terminal):
+    labels = terminal.get("labels")
+    return isinstance(labels, dict) and _AGENT_LABEL in labels
+
+
+def _agent_text(text):
+    if (not isinstance(text, str) or not text.strip() or len(text) > _AGENT_TEXT_LIMIT
+            or any(unicodedata.category(char) in ("Cc", "Cs") and char not in "\n\t" for char in text)):
+        raise ValueError("Enter a task in plain text.")
+
+
+def _uncertain_agent_write():
+    return {"status": "uncertain"}
+
+
 def _terminal_identity(terminal):
     if not isinstance(terminal, dict):
         raise ValueError("Herdr did not verify the terminal's identity.")
@@ -247,9 +275,12 @@ class HerdrSessions(HerdrProject):
         if self._core(connection) != self.core_id:
             raise ValueError("The Herdr core changed. Connect again before managing terminals.")
 
-    def _list(self, connection, request_id, *, include_finished=True):
+    def _list(self, connection, request_id, *, include_finished=True, labels=None):
+        params = {"all": include_finished}
+        if labels is not None:
+            params["labels"] = labels
         result = self._request(
-            connection, request_id, "terminal.list", {"all": include_finished},
+            connection, request_id, "terminal.list", params,
             limit=_SESSION_LIST_LIMIT, timeout=_LIST_TIME_LIMIT,
         )
         terminals = result.get("terminals")
@@ -264,11 +295,13 @@ class HerdrSessions(HerdrProject):
         return f"env HC_SOCKET={shlex.quote(str(self.endpoint))} hc attach {terminal}"
 
     def _verify_live(self, connection, request_id, terminal, created):
-        if not _TERMINAL.fullmatch(terminal):
+        if not isinstance(terminal, str) or not _TERMINAL.fullmatch(terminal):
             raise ValueError("Select a local Herdr terminal.")
         current = self._request(connection, request_id, "terminal.get", {"terminal": terminal})
         if _terminal_identity(current) != (terminal, created, "live") or not self._in_scope(current):
             raise ValueError("The terminal changed. Refresh the session list.")
+        if _managed_terminal(current):
+            raise ValueError("Open this terminal from its Interleave task.")
         self._check_project()
 
     def attachment(self, terminal, created):
@@ -286,6 +319,8 @@ class HerdrSessions(HerdrProject):
             self._check_project()
             sessions = []
             for terminal in terminals:
+                if _managed_terminal(terminal):
+                    continue
                 try:
                     address, created, phase = _terminal_identity(terminal)
                 except ValueError:
@@ -308,6 +343,18 @@ class HerdrSessions(HerdrProject):
             snapshot["detail"] = "The Herdr socket is unavailable. Check that Herdr Core is running."
         return snapshot
 
+    def _check_stop_dependents(self, connection, request_id, terminal):
+        live, machines = self._list(connection, request_id, include_finished=False)
+        # Herdr can end remote dependents even if they are missing from this list.
+        if machines or any("/" in str(item.get("address", "")) for item in live):
+            raise ValueError("This Herdr core has remote machines. Stop the terminal in Herdr.")
+        if any(
+            isinstance(item.get("parent"), str) and item["parent"].rsplit("/", 1)[-1] == terminal
+            and item.get("state") == "live" and item.get("die_with_parent") is not False
+            for item in live
+        ):
+            raise ValueError("This terminal has dependent Herdr terminals. Manage it directly in Herdr.")
+
     def change(self, terminal, created, reserve):
         with self._connect() as connection:
             self._check_core(connection)
@@ -316,17 +363,7 @@ class HerdrSessions(HerdrProject):
                 params = {"cwd": str(self.project), "no_parent": True}
             else:
                 params = {"terminal": terminal}
-                live, machines = self._list(connection, 2, include_finished=False)
-                # Herdr can end remote dependents when a local terminal exits,
-                # even if those dependents are currently missing from the list.
-                if machines or any("/" in str(item.get("address", "")) for item in live):
-                    raise ValueError("This Herdr core has remote machines. Stop the terminal in Herdr.")
-                if any(
-                    isinstance(item.get("parent"), str) and item["parent"].rsplit("/", 1)[-1] == terminal
-                    and item.get("state") == "live" and item.get("die_with_parent") is not False
-                    for item in live
-                ):
-                    raise ValueError("This terminal has dependent Herdr terminals. Manage it directly in Herdr.")
+                self._check_stop_dependents(connection, 2, terminal)
                 self._verify_live(connection, 3, terminal, created)
                 method = "terminal.kill"
             self._check_project()
@@ -340,4 +377,157 @@ class HerdrSessions(HerdrProject):
                     return uncertain
                 return {"terminal": address, "created_ms": stamp, "state": phase}
             except (ValueError, OSError):
+                return uncertain
+
+    @staticmethod
+    def _check_binding(binding):
+        if not isinstance(binding, str) or not _AGENT_BINDING.fullmatch(binding):
+            raise ValueError("Herdr could not verify this task.")
+
+    def _agent_view(self, current, binding, terminal=None, created=None):
+        address, stamp, phase = _terminal_identity(current)
+        labels = current.get("labels")
+        argv = current.get("argv")
+        foreground = current.get("foreground")
+        if (not isinstance(labels, dict) or labels.get(_AGENT_LABEL) != binding
+                or (terminal is not None and (address, stamp) != (terminal, created))
+                or not isinstance(argv, list) or len(argv) != 3
+                or any(not isinstance(arg, str) for arg in argv)
+                or not Path(argv[0]).is_absolute() or Path(argv[0]).name not in _AGENT_NAMES
+                or argv[1] != "--" or current.get("keep") is not False
+                or current.get("template") is not None or current.get("parent") is not None
+                or not isinstance(current.get("cwd"), str)
+                or Path(current["cwd"]) != self.project
+                or (phase == "live" and foreground is not None and not self._in_scope(current))):
+            raise ValueError("Herdr could not verify this task's terminal.")
+        self._check_project()
+
+        view = _status(current, {"terminal": address, "created_ms": stamp, "state": phase})
+        records = current.get("records")
+        if phase == "live" and view["reported_status"] != "blocked" and isinstance(records, dict):
+            for record in records.values():
+                if isinstance(record, dict) and record.get("state") == "blocked":
+                    view["reported_status"] = "blocked"
+                    if record.get("kind") in _BLOCK_REASONS:
+                        view["reported_block_reason"] = record["kind"]
+                    break
+        view["can_send"] = False
+        if phase == "finished":
+            code = current.get("exit_code")
+            if type(code) is int and -(2**31) <= code < 2**31:
+                view["exit_code"] = code
+        elif view["reported_status"] == "idle" and isinstance(foreground, dict):
+            pid = current.get("pid")
+            front_pid = foreground.get("pid")
+            # A tool running in the foreground can consume keystrokes meant
+            # for the agent. Send only when the original agent is foreground.
+            view["can_send"] = (type(pid) is int and pid > 0 and type(front_pid) is int
+                                and pid == front_pid and foreground.get("name") == Path(argv[0]).name)
+        return view
+
+    def _get_agent(self, connection, request_id, binding, terminal, created):
+        self._check_binding(binding)
+        if not isinstance(terminal, str) or not _TERMINAL.fullmatch(terminal):
+            raise ValueError("Select this task's Herdr terminal.")
+        current = self._request(connection, request_id, "terminal.get", {"terminal": terminal},
+                                limit=_AGENT_RESPONSE_LIMIT)
+        return self._agent_view(current, binding, terminal, created)
+
+    def launch_agent(self, executable, prompt, binding, reserve=_uncertain_agent_write):
+        self._check_binding(binding)
+        _agent_text(prompt)
+        executable = Path(executable)
+        if (not executable.is_absolute() or executable.name not in _AGENT_NAMES
+                or not executable.is_file() or not os.access(executable, os.X_OK)):
+            raise ValueError("Choose an installed Codex or Claude Code program.")
+        params = {"argv": [str(executable), "--", prompt], "cwd": str(self.project),
+                  "no_parent": True, "labels": {_AGENT_LABEL: binding}}
+        with self._connect() as connection:
+            self._check_core(connection)
+            self._check_project()
+            uncertain = reserve()
+            try:
+                result = self._request(connection, 2, "terminal.run", params,
+                                       limit=_AGENT_RESPONSE_LIMIT, timeout=_WRITE_TIME_LIMIT)
+                if result.get("argv") != params["argv"]:
+                    return uncertain
+                return self._agent_view(result, binding)
+            except (ValueError, OSError):
+                return uncertain
+
+    def agent_session(self, binding, terminal, created):
+        self._check_binding(binding)
+        with self._connect() as connection:
+            self._check_core(connection)
+            if terminal is None and created is None:
+                terminals, _ = self._list(connection, 2, labels={_AGENT_LABEL: binding})
+                matching = [item for item in terminals if _managed_terminal(item)
+                            and item["labels"][_AGENT_LABEL] == binding]
+                if len(matching) != 1:
+                    raise ValueError("Herdr could not find one terminal for this task.")
+                terminal, created, _ = _terminal_identity(matching[0])
+                return self._get_agent(connection, 3, binding, terminal, created)
+            return self._get_agent(connection, 2, binding, terminal, created)
+
+    def send_agent(self, binding, terminal, created, text, reserve=_uncertain_agent_write):
+        _agent_text(text)
+        if text.lstrip().startswith(("/", "!")):
+            raise ValueError("Enter a follow-up for the agent. Use Herdr to enter a command.")
+        with self._connect() as connection:
+            self._check_core(connection)
+            view = self._get_agent(connection, 2, binding, terminal, created)
+            if not view["can_send"]:
+                raise ValueError("The agent isn’t ready for a follow-up. Open its terminal to check.")
+            self._check_project()
+            uncertain = reserve()
+            try:
+                result = self._request(connection, 3, "terminal.send",
+                                       {"terminal": terminal, "text": text, "if": "idle"},
+                                       timeout=_AGENT_SEND_TIME_LIMIT)
+                turn = result.get("turn")
+                if type(turn) is not int or not 0 <= turn < 2**64:
+                    return uncertain
+                return {"status": "sent", "turn": str(turn)}
+            except (ValueError, OSError):
+                return uncertain
+
+    def read_agent(self, binding, terminal, created):
+        with self._connect() as connection:
+            self._check_core(connection)
+            self._get_agent(connection, 2, binding, terminal, created)
+            # Positive history counts let Herdr scroll full-screen programs
+            # through simulated input. Zero returns the visible screen only.
+            result = self._request(connection, 3, "terminal.read", {"terminal": terminal, "lines": 0},
+                                   limit=_AGENT_RESPONSE_LIMIT, timeout=_LIST_TIME_LIMIT)
+            self._get_agent(connection, 4, binding, terminal, created)
+        screen = result.get("text")
+        if not isinstance(screen, str):
+            raise ValueError("Herdr did not return the terminal screen.")
+        screen = _TERMINAL_ESCAPE.sub("", screen)
+        screen = "".join(char for char in screen if char.isprintable() or char in "\n\t")
+        return {"text": "\n".join(screen.splitlines()[-_AGENT_SCREEN_LINES:])[-_AGENT_SCREEN_LIMIT:]}
+
+    def attachment_agent(self, binding, terminal, created):
+        with self._connect() as connection:
+            self._check_core(connection)
+            view = self._get_agent(connection, 2, binding, terminal, created)
+            if view["state"] != "live":
+                raise ValueError("This Herdr terminal has already closed.")
+        return {"socket": str(self.endpoint), "terminal": terminal, "attach_command": self._attach_command(terminal)}
+
+    def stop_agent(self, binding, terminal, created, reserve=_uncertain_agent_write):
+        with self._connect() as connection:
+            self._check_core(connection)
+            view = self._get_agent(connection, 2, binding, terminal, created)
+            if view["state"] != "live":
+                raise ValueError("This Herdr terminal has already closed.")
+            self._check_stop_dependents(connection, 3, terminal)
+            self._get_agent(connection, 4, binding, terminal, created)
+            uncertain = reserve()
+            try:
+                result = self._request(connection, 5, "terminal.kill", {"terminal": terminal},
+                                       limit=_AGENT_RESPONSE_LIMIT, timeout=_WRITE_TIME_LIMIT)
+                view = self._agent_view(result, binding, terminal, created)
+                return view if view["state"] == "finished" else uncertain
+            except (OSError, ValueError):
                 return uncertain

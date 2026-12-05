@@ -115,11 +115,11 @@ def _herdr():
             user = os.geteuid()
             if (stat.S_ISSOCK(entry.st_mode) and entry.st_uid == parent.st_uid == user
                     and not parent.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
-                return "detected", "Interleave found a local Herdr socket. Open a project to connect."
+                return "detected", "Herdr Core is running. Choose a Herdr engine when you start a task."
     except (OSError, ValueError):
         pass
     if engines.provider_executable("hc"):
-        return "detected", "Herdr Core is installed. Open a project to connect to its terminals."
+        return "detected", "Herdr Core is installed. Choose a Herdr engine when you start a task."
     if os.environ.get("HC_SOCKET"):
         return "needs_setup", "Start Herdr Core and check its socket."
     return "not_found", "Install Herdr Core to use its terminals."

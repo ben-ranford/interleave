@@ -14,6 +14,7 @@ from uuid import uuid4
 from . import artifacts, engines
 from .fixtures import FIXTURE_ENGINES, run_fixture
 from .herdr import HerdrObserver, HerdrSessions, default_endpoint
+from .herdr_agent_tasks import HERDR_ENGINES, HerdrAgentTasks, HerdrTaskError
 from .pdf_preview import MAX_PDF_PAGE, pdf_preview_fields
 from .store import Database
 
@@ -84,6 +85,7 @@ class Workbench:
             raise RuntimeError("Choose a state database outside the project directory.")
         self.store = Database(database, self.project)
         self.db = self.store.connection
+        self.herdr_agent_tasks = HerdrAgentTasks(self, database)
         try:
             with self.db:
                 self.db.execute("INSERT OR IGNORE INTO metadata VALUES ('cursor', '0')")
@@ -118,6 +120,8 @@ class Workbench:
             "herdr_connect": self._herdr_connect,
             "herdr_disconnect": self._herdr_disconnect,
             "herdr_attachment": self._herdr_attachment,
+            "herdr_agent_attachment": self._herdr_agent_attachment,
+            "herdr_agent_output": self._herdr_agent_output,
         }
 
     def __enter__(self):
@@ -176,7 +180,10 @@ class Workbench:
         )
 
     def _recover(self):
-        for row in self.db.execute(f"SELECT id FROM runs WHERE {ACTIVE_RUN_QUERY}").fetchall():
+        self.herdr_agent_tasks.recover()
+        for row in self.db.execute(
+            f"SELECT id FROM runs WHERE {ACTIVE_RUN_QUERY} AND id NOT IN (SELECT run_id FROM herdr_agent_tasks)"
+        ).fetchall():
             run_id = row["id"]
             self.db.execute(
                 "UPDATE runs SET status = 'interrupted', updated = ? WHERE id = ?", (self.clock(), run_id),
@@ -193,6 +200,7 @@ class Workbench:
         choices = list(FIXTURE_ENGINES)
         if not self.offline:
             choices.extend(engines.capabilities())
+            choices.extend(self.herdr_agent_tasks.capabilities())
         return choices
 
     def state(self):
@@ -228,6 +236,7 @@ class Workbench:
                 if connection:
                     sessions = {"state": "unavailable", "connection_id": connection.connection_id,
                                 "sessions": [], "detail": "Reopen the workbench to verify the selected project."}
+            agent_tasks = self.herdr_agent_tasks.snapshot(project_available)
             return {
                 "cursor": int(self.db.execute("SELECT value FROM metadata WHERE key = 'cursor'").fetchone()[0]),
                 "project": {
@@ -236,6 +245,7 @@ class Workbench:
                 },
                 "observed_terminal": observed,
                 "herdr_sessions": sessions,
+                "herdr_agent_tasks": agent_tasks,
                 "engines": self._available_engines(),
                 "conversations": self._rows("SELECT * FROM conversations ORDER BY created, rowid"),
                 "runs": self._rows("SELECT * FROM runs ORDER BY created, rowid"),
@@ -252,12 +262,13 @@ class Workbench:
         action = required_text(body, "action", limit=40)
         handler = self.handlers.get(action)
         changes_herdr_terminal = action in ("herdr_start", "herdr_stop")
-        if handler is None and not changes_herdr_terminal:
+        if handler is None and not changes_herdr_terminal and action != "herdr_agent_reply":
             raise CommandError("This command is unavailable.", 404)
         if action == "artifact_read":
             result, _, _ = handler(body)
             return result
-        if action in ("handoff_preview", "export", "operation_status", "herdr_attachment"):
+        if action in ("handoff_preview", "export", "operation_status", "herdr_attachment",
+                      "herdr_agent_attachment", "herdr_agent_output"):
             with self.condition:
                 result, _, _ = handler(body)
                 return result
@@ -271,6 +282,13 @@ class Workbench:
                 return json.loads(prior["result"])
             if changes_herdr_terminal:
                 return self._herdr_change(body, op_id, signature)
+            if action == "herdr_agent_reply" or action == "stop" and self._run(body)["engine"] in HERDR_ENGINES:
+                run = self._run(body)
+                message = required_text(body, "text") if action == "herdr_agent_reply" else None
+                try:
+                    return self.herdr_agent_tasks.change(run["id"], run["conversation_id"], message, op_id, signature)
+                except HerdrTaskError as exc:
+                    raise CommandError(str(exc), 409) from exc
             with self.db:
                 result, conversation_id, effect = handler(body)
                 self.db.execute(
@@ -345,6 +363,19 @@ class Workbench:
         self.condition.notify_all()
         return result
 
+    def _herdr_agent_read(self, body, method):
+        try:
+            result = self.herdr_agent_tasks.read(required_text(body, "run_id", limit=80), method)
+        except HerdrTaskError as exc:
+            raise CommandError(str(exc), 409) from exc
+        return result, None, None
+
+    def _herdr_agent_attachment(self, body):
+        return self._herdr_agent_read(body, "attachment_agent")
+
+    def _herdr_agent_output(self, body):
+        return self._herdr_agent_read(body, "read_agent")
+
     def _operation_status(self, body):
         op_id = required_text(body, "id", limit=128)
         row = self.db.execute("SELECT result FROM operations WHERE id = ?", (op_id,)).fetchone()
@@ -417,9 +448,12 @@ class Workbench:
             self.db.execute("UPDATE queue SET status = 'dispatching', run_id = ? WHERE id = ?", (run_id, queue_id))
         self._receipt(run_id, "queued", "Task saved for dispatch.")
         self._event(run_id, "user", prompt)
-        return {"run_id": run_id, "conversation_id": conversation_id}, conversation_id, (
-            lambda: self._launch(run_id, engine, prompt)
-        )
+        if engine in HERDR_ENGINES:
+            self.herdr_agent_tasks.schedule(run_id)
+            effect = lambda: self.herdr_agent_tasks.launch(run_id, engine, prompt)
+        else:
+            effect = lambda: self._launch(run_id, engine, prompt)
+        return {"run_id": run_id, "conversation_id": conversation_id}, conversation_id, effect
 
     def _launch(self, run_id, engine, prompt):
         cancel = threading.Event()
@@ -929,6 +963,8 @@ class Workbench:
             f"SELECT 1 FROM runs WHERE conversation_id = ? AND {ACTIVE_RUN_QUERY}", (conversation_id,),
         ).fetchone():
             raise CommandError("Stop the active run before deleting its conversation.", 409)
+        if self.herdr_agent_tasks.has_unconfirmed(conversation_id):
+            raise CommandError("Check this terminal in Herdr before deleting the conversation.", 409)
         # Keep the operation identity to prevent a lost browser response from
         # making a deleted run dispatchable again. Remove the retained result.
         self.db.execute(
@@ -941,6 +977,14 @@ class Workbench:
     def _reconcile(self, body):
         run = self._run(body)
         run_id = run["id"]
+        if self.herdr_agent_tasks.is_unconfirmed(run_id):
+            try:
+                self.herdr_agent_tasks.review_unavailable(run_id)
+            except HerdrTaskError as exc:
+                raise CommandError(str(exc), 409) from exc
+            self.db.execute("UPDATE queue SET status = 'reconciled' WHERE run_id = ? AND status IN ('dispatching', 'uncertain')",
+                            (run_id,))
+            return {"run_id": run_id}, run["conversation_id"], None
         changed = self.db.execute(
             "UPDATE queue SET status = 'reconciled' WHERE run_id = ? AND status = 'uncertain'", (run_id,),
         ).rowcount

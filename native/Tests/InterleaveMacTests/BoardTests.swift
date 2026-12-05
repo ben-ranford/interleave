@@ -3,6 +3,17 @@ import Testing
 @testable import InterleaveMac
 
 struct BoardTests {
+    @Test func herdrCardShowsAgentStatusWhileTheTerminalIsOpen() throws {
+        let snapshot: JSONObject = [
+            "runs": [["id": "session", "conversation_id": "task", "engine": "herdr-codex", "status": "running"]],
+            "herdr_agent_tasks": [["run_id": "session", "reported_status": "idle"]],
+        ]
+        let card = try #require(boardActivities(in: .running, snapshot: snapshot).first)
+        #expect(boardStatus(card, in: snapshot) == "Agent idle")
+        #expect(boardStatus(card, in: [:]) == nativeStatus("running"))
+        #expect(BoardLane.finished.runStatuses.contains("ended"))
+    }
+
     @Test func fiveLanesKeepStableOrderDuringAStatusChange() {
         let statuses = ["starting", "running", "awaiting_input", "interrupted", "failed",
                         "cancelled", "succeeded", "reconciled", "imported"]

@@ -18,10 +18,11 @@ Open the project Board and choose **New Task**. The task form shows the selected
 | Codex CLI | Install `codex` and configure your account with its login command. | Start bounded text turns via the CLI. |
 | Codex App Server | Install `codex`. Set `OPENAI_API_KEY` in the process environment, or set `INTERLEAVE_CODEX_HOME` to an existing absolute path for a dedicated, authenticated profile. The dedicated profile takes precedence. | Start bounded text turns and answer supported structured questions. Decline provider approval requests. |
 | Claude Code | Install `claude`. Provide `ANTHROPIC_API_KEY`, an absolute executable path in `INTERLEAVE_ANTHROPIC_KEY_HELPER`, or a trusted settings file in `INTERLEAVE_CLAUDE_SETTINGS`. The settings file takes precedence. | Start bounded text turns via the restricted API-key profile. |
+| Codex in Herdr or Claude Code in Herdr | Install Herdr Core and the agent CLI. Sign in to the CLI. | Start an interactive agent in the selected working folder, see its screen and send messages. |
 | Grok | Set `XAI_API_KEY`. To select a different xAI model, set `INTERLEAVE_GROK_MODEL`. The default is `grok-4.7`. | Start bounded text turns via the xAI Responses API. |
 | Google Antigravity | Install `google-antigravity==0.1.24` in a separate Python environment. Set `INTERLEAVE_ANTIGRAVITY_PYTHON` to its absolute interpreter path and set `GEMINI_API_KEY`. | Start bounded text turns via the Antigravity Python SDK with tools and subagents disabled. |
 
-An explicit Claude settings file must be an absolute path to a regular file you own. Group and other users must lack write permission on that file. It can select a custom provider endpoint, so check the configuration before dispatch. Claude interactive requests and live provider writes are unavailable in this release. Supported request shapes are covered by offline protocol fixtures.
+An explicit Claude settings file must be an absolute path to a regular file you own. Group and other users must lack write permission on that file. It can select a custom provider endpoint, so check the configuration before dispatch. For interactive questions and file edits with Claude, choose **Claude Code in Herdr**.
 
 For Antigravity, use a Python 3.11 or later environment on a platform with an SDK wheel. This example creates the environment outside your project. Supply `GEMINI_API_KEY` through your shell or secret manager before you start Interleave.
 
@@ -52,7 +53,18 @@ You can leave an Inbox request pending while you step away. Before leaving, note
 - If it expired or was withdrawn, check the run. Review any new request separately.
 - If delivery is uncertain, check the receipt and any available provider evidence before taking another action. After checking the outcome, choose **Mark as Reviewed**.
 
-Herdr prompts stay in the attached terminal. To return to one, find the project terminal on the Board and attach again.
+For a task running in Herdr, open its board card to see the terminal output. Use **Open in Terminal** on Mac or the attach command in the browser to answer a permission prompt.
+
+## Run a coding agent in Herdr
+
+Install Herdr Core and the Codex or Claude Code CLI on the machine that runs Interleave. Sign in to the coding agent as you would in Terminal. To use a custom Core, connect it under **Board → Show Sessions** before starting the task.
+
+1. Open a project, select its working folder, and choose **New Task**.
+2. Enter the task, choose **Codex in Herdr** or **Claude Code in Herdr**, and start it. Interleave opens a terminal for this task and launches the agent there. The agent uses its own settings, login and file permissions.
+3. Open the card to see the session status. **Show Output** reads the terminal screen. Check the screen before sending a follow-up. When the agent reports that it is ready, **Send to Agent** pastes your message and presses Return. For sign-in or a permission prompt, open the terminal and respond there.
+4. Switch folders or quit Interleave while the agent works. Return to the same project and working folder to reconnect. To end the agent, open its task and stop the session.
+
+Each task belongs to the project and working folder where you started it. Two named projects can use the same folder and still have separate task histories and agent controls. Both agents can change files in that shared folder if their permissions allow it. For independent changes to the same repository, select a separate Git worktree for each project.
 
 ## Manage Herdr terminals
 
@@ -63,7 +75,7 @@ Use Herdr to work with an interactive harness through a terminal. Interleave lis
 3. Choose a listed terminal or start a project shell with **New Terminal** on Mac or **New terminal** in the browser. On Mac, choose **Open in Terminal**, or use **Copy Attach Command** to open it in your preferred terminal app. In the browser, choose **Attach…** and run the displayed command. Start your harness in the attached shell, for example with `codex` or `claude`.
 4. Reply to any questions and approvals inside the attached terminal. Press **Control–Backslash** to detach and leave the harness running.
 
-Use **Stop Terminal…** to end a Herdr terminal and the programs running in it. If the terminal has dependent child sessions, or the core has remote machines configured, stop it in Herdr where you can review those sessions. **Disconnect Herdr** removes the list from Interleave and leaves the terminals running. Terminal input and output stay in Herdr and are omitted from Interleave archives.
+Use **Stop Terminal…** to end a Herdr terminal and the programs running in it. If the terminal has dependent child sessions, or the core has remote machines configured, stop it in Herdr where you can review those sessions. **Disconnect Herdr** removes the list from Interleave and leaves the terminals running. Interleave keeps a managed task’s initial instructions and submitted follow-ups in its history. The terminal screen stays in Herdr.
 
 ## Recover after a restart
 

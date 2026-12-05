@@ -179,7 +179,7 @@ struct QueueView: View {
     }
 
     static func dispatchPaused(after lastRun: JSONObject?) -> Bool {
-        lastRun.map { !["succeeded", "reconciled"].contains($0.text("status")) } ?? false
+        lastRun.map { !["succeeded", "ended", "reconciled"].contains($0.text("status")) } ?? false
     }
 
     private var uncertain: Bool {
