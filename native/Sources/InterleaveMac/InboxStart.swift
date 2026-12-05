@@ -33,7 +33,9 @@ struct StartRunForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ScreenHeading("New task", subtitle: project.text("name"))
+            ScreenHeading("New task", subtitle: "")
+            LabeledContent("Working folder", value: project.text("name"))
+                .font(.callout)
             TextField("What do you want to work on?", text: $prompt, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(4...8)

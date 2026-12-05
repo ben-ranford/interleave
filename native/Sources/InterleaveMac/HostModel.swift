@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 
 struct NewTaskDelivery: Equatable {
@@ -68,7 +69,7 @@ final class HostModel: ObservableObject {
 
     private enum Workspace {
         case demo
-        case project(URL)
+        case project(URL, database: URL?)
     }
 
     private static let reads: Set<String> = ["artifact_read", "handoff_preview", "export", "operation_status", "herdr_attachment"]
@@ -135,8 +136,20 @@ final class HostModel: ObservableObject {
         return false
     }
 
+    private var stateDirectory: URL {
+        let base = environment["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state")
+        return base.appendingPathComponent("interleave", isDirectory: true)
+    }
+
+    var hasFolderHistory: Bool {
+        let folder = stateDirectory.appendingPathComponent("projects", isDirectory: true)
+        let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
+        return files?.contains { $0.hasSuffix(".sqlite3") } == true
+    }
+
     var projectFolder: URL? {
-        if case .project(let folder) = workspace { return folder }
+        if case .project(let folder, _) = workspace { return folder }
         return nil
     }
 
@@ -161,9 +174,18 @@ final class HostModel: ObservableObject {
         reconnect()
     }
 
-    func openProject(_ url: URL) {
+    func openProject(_ url: URL, savedProject: (id: UUID, folder: WorkingFolder)? = nil) {
         guard url.isFileURL else { return }
-        workspace = .project(url)
+        let database = savedProject.map { saved in
+            let identity = saved.folder.identity
+            let key = [url.path, String(identity.device), String(identity.inode),
+                       String(identity.created), String(identity.nanoseconds)].joined(separator: "\0")
+            let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+            return stateDirectory.appendingPathComponent("named-projects")
+                .appendingPathComponent(saved.id.uuidString)
+                .appendingPathComponent(digest + ".sqlite3")
+        }
+        workspace = .project(url, database: database)
         reconnect()
     }
 
@@ -208,7 +230,7 @@ final class HostModel: ObservableObject {
             guard current == generation, requestRevision == revision else { return }
             phase = "offline"
             if snapshot.isEmpty {
-                errorMessage = "The local host could not open this workspace. Reconnect to try again."
+                errorMessage = "The local host could not open this folder. Reconnect to try again."
             }
         }
     }
@@ -292,8 +314,9 @@ final class HostModel: ObservableObject {
         switch workspace {
         case .demo:
             arguments.append("--demo")
-        case .project(let directory):
+        case .project(let directory, let database):
             arguments += ["--project", directory.path]
+            if let database { arguments += ["--db", database.path] }
         }
         let owned = HostProcess()
         process = owned
@@ -330,7 +353,7 @@ final class HostModel: ObservableObject {
                 polls?.cancel()
                 busy = false
                 if phase == "online" || phase == "connecting" || errorMessage == nil {
-                    failLaunch("The local host stopped. Reconnect to reopen the workspace.")
+                    failLaunch("The local host stopped. Reconnect to reopen the folder.")
                 }
             }
         }
@@ -435,7 +458,7 @@ final class HostModel: ObservableObject {
             return
         } catch {
             recoveryUnavailable = true
-            errorMessage = "Interleave could not read this workspace’s saved delivery record."
+            errorMessage = "Interleave could not read the saved status of your last action."
         }
     }
 
@@ -457,7 +480,7 @@ final class HostModel: ObservableObject {
             }
             retryAllowed = false
         } catch {
-            throw HostError.unavailable("Interleave could not save this workspace’s delivery record.")
+            throw HostError.unavailable("Interleave could not save the status of your last action.")
         }
     }
 

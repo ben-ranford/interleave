@@ -45,13 +45,13 @@ struct InterleaveApp: App {
             GettingStartedCommands {
                 navigate(to: .board)
             }
-            CommandMenu("Workspace") {
+            CommandMenu("Project") {
                 ForEach(Array(Destination.allCases.enumerated()), id: \.element) { index, item in
                     Button(item.title) { navigate(to: item) }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                 }
                 Divider()
-                Button("Refresh Host") { Task { await host.refresh() } }
+                Button("Refresh Board") { Task { await host.refresh() } }
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(host.phase != "online")
             }
@@ -93,7 +93,13 @@ private struct GettingStartedCommands: Commands {
 enum Destination: String, CaseIterable, Hashable {
     case inbox, board, workbench, data, settings
 
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .workbench: "Conversations"
+        case .data: "Import and Export"
+        default: rawValue.capitalized
+        }
+    }
 
     var icon: String {
         switch self {
@@ -120,9 +126,28 @@ private struct AppShell: View {
     let navigate: (Destination) -> Void
     @State private var projectCandidate: ProjectCandidate?
     @State private var projectError: String?
+    @State private var editor: ProjectEditor?
+    @State private var activeProjectID: UUID?
+    @State private var missingFolderProject: MissingFolder?
+    @AppStorage(WorkingProjects.storageKey) private var workingProjectData = Data()
+
+    private struct MissingFolder: Identifiable {
+        let project: WorkingProject
+        let folder: WorkingFolder
+        var id: UUID { project.id }
+    }
+
+    private struct ProjectEditor: Identifiable {
+        var project: WorkingProject?
+        var id: String { project?.id.uuidString ?? "new" }
+    }
+
+    private var savedProjects: WorkingProjects { WorkingProjects(data: workingProjectData) }
+    private var activeProject: WorkingProject? { savedProjects.projects.first { $0.id == activeProjectID } }
     @State private var pendingProjectChange: (() -> Void)?
     @State private var projectOpening: ProjectCandidate?
     @State private var firstPrompt = ""
+    @State private var folderDrafts: [String: (text: String, engine: String)] = [:]
     @State private var toolCheck = ToolCheck.checking
     @State private var toolCheckVersion = 0
     @State private var showingFirstTaskHerdr = false
@@ -177,7 +202,7 @@ private struct AppShell: View {
                 }
                 Group {
                     if hasWorkspace && destination != .settings && !showingFirstTask {
-                        screen.searchable(text: $query, placement: .toolbar, prompt: "Search this workspace")
+                        screen.searchable(text: $query, placement: .toolbar, prompt: "Search tasks and requests")
                     } else {
                         screen
                     }
@@ -202,12 +227,43 @@ private struct AppShell: View {
                     }
                 }
             }
-            .navigationTitle(hasWorkspace ? project.text("name") : "Interleave")
+            .navigationTitle(activeProject?.name ?? (hasWorkspace ? project.text("name") : "Interleave"))
+        }
+        .sheet(item: $editor) { item in
+            NewProjectView(existing: item.project) { name, folders in
+                saveProject(name: name, folders: folders, existing: item.project)
+            }
+        }
+        .sheet(item: $missingFolderProject) { missing in
+            let item = missing.project
+            VStack(alignment: .leading, spacing: 14) {
+                ScreenHeading("Choose a working folder", subtitle: item.name)
+                Text("“" + missing.folder.name + "” moved or changed. Choose another folder or update the project.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(item.folders.filter(\.isAvailable)) { folder in
+                    Button(recentProjectLabel(folder.path, among: item.folders.map(\.path))) {
+                        missingFolderProject = nil
+                        openNamedProject(item, folder: folder)
+                    }
+                }
+                HStack {
+                    Button("Cancel") { missingFolderProject = nil }
+                        .keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Edit Working Folders…") {
+                        missingFolderProject = nil
+                        editor = ProjectEditor(project: item)
+                    }
+                }
+            }
+            .padding(24)
+            .frame(width: 440)
         }
         .sheet(item: $projectCandidate) { candidate in
             projectReview(candidate)
         }
-        .confirmationDialog("Leave this project?", isPresented: Binding(
+        .confirmationDialog("Leave this working folder?", isPresented: Binding(
             get: { pendingProjectChange != nil },
             set: { if !$0 { pendingProjectChange = nil } }
         ), titleVisibility: .visible, presenting: pendingProjectChange) { change in
@@ -215,16 +271,15 @@ private struct AppShell: View {
                 guard !host.busy, !host.pending else { return }
                 change()
             }
-            Button("Stay in Project", role: .cancel) {}
+            Button("Stay in Folder", role: .cancel) {}
         } message: { _ in
-            Text("Leaving stops the local host and interrupts unfinished tasks in this project.")
+            Text("Leaving interrupts tasks that are still running in this folder.")
         }
         .alert("Project folder unavailable", isPresented: Binding(
             get: { projectError != nil },
             set: { if !$0 { projectError = nil } }
         )) {
-            Button("Choose Folder…") { projectError = nil; chooseProject() }
-            Button("Cancel", role: .cancel) { projectError = nil }
+            Button("OK") { projectError = nil }
         } message: {
             Text(projectError ?? "")
         }
@@ -239,7 +294,13 @@ private struct AppShell: View {
             }
         }
         .onChange(of: project.text("id")) { _, id in
-            if id.isEmpty { resetWorkspaceSelection() }
+            if id.isEmpty {
+                resetWorkspaceSelection()
+            } else {
+                let draft = folderDrafts.removeValue(forKey: id)
+                firstPrompt = draft?.text ?? ""
+                taskEngine = draft?.engine ?? ""
+            }
         }
         .onChange(of: host.newTaskDelivery) { _, delivery in
             guard let delivery, delivery.projectID == project.rowID else { return }
@@ -268,7 +329,7 @@ private struct AppShell: View {
                     .padding(.horizontal, 24)
                     .padding(.vertical, 10)
                 }
-                MacSettings(chooseProject: chooseProject, openDemo: openDemo, closeProject: closeProject)
+                MacSettings(chooseProject: createProject, openDemo: openDemo, closeProject: closeProject)
             }
         } else if !hasWorkspace {
             welcomeScreen
@@ -306,7 +367,7 @@ private struct AppShell: View {
                     newTask()
                 }
             case .board:
-                BoardView(presentation: $boardPresentation, openConversation: showConversation, chooseProject: chooseProject) {
+                BoardView(presentation: $boardPresentation, openConversation: showConversation, chooseProject: createProject) {
                     newTask()
                 }
             case .workbench:
@@ -343,9 +404,12 @@ private struct AppShell: View {
             tools: toolCheck,
             hasSelectedHost: host.hasSelectedHostExecutable,
             recentProjects: recentProjects,
+            savedProjects: savedProjects.projects,
+            openSaved: { openNamedProject($0) },
             newProject: createProject,
-            chooseProject: chooseProject,
             openRecent: openRecent,
+            findPreviousFolder: findPreviousFolder,
+            hasFolderHistory: host.hasFolderHistory,
             openDemo: openDemo,
             scan: { Task { await checkTools(useSelectedHost: host.hasSelectedHostExecutable) } },
             reconnect: host.reconnect,
@@ -373,7 +437,7 @@ private struct AppShell: View {
         }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ScreenHeading("Search results", subtitle: "Conversations and requests in this workspace")
+                ScreenHeading("Search results", subtitle: "Conversations and requests in this folder")
                 if matches.isEmpty && requests.isEmpty {
                     ContentUnavailableView.search(text: searchInput)
                 }
@@ -493,6 +557,11 @@ private struct AppShell: View {
         VStack(alignment: .leading, spacing: 0) {
             projectSwitcher
                 .padding(12)
+            if let activeProject, hasWorkspace {
+                workingFolderMenu(activeProject)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            }
 
             List {
                 ForEach(hasWorkspace ? [Destination.board, .inbox] : [], id: \.self) { item in
@@ -526,8 +595,8 @@ private struct AppShell: View {
 
             Divider()
             Menu {
-                Button("Workbench") { query = ""; navigate(.workbench) }
-                Button("Project Data") { query = ""; navigate(.data) }
+                Button("Conversations") { query = ""; navigate(.workbench) }
+                Button("Import and Export…") { query = ""; navigate(.data) }
                 Divider()
                 Button("Settings…") { destination = .settings }
             } label: {
@@ -543,10 +612,20 @@ private struct AppShell: View {
     private var projectSwitcher: some View {
         Menu {
             Button("New Project…", action: createProject)
-            Button("Open Existing Folder…", action: chooseProject)
+            if let activeProject {
+                Button("Edit Project…") { editor = ProjectEditor(project: activeProject) }
+            }
+            let otherProjects = savedProjects.projects.filter { $0.id != activeProjectID }
+            if !otherProjects.isEmpty {
+                Section("Your projects") {
+                    ForEach(otherProjects) { item in
+                        Button(item.name) { openNamedProject(item) }
+                    }
+                }
+            }
             let others = recentProjects.filter { $0 != host.projectFolder?.path }
             if !others.isEmpty {
-                Section("Recent projects") {
+                Section("Previously opened folders") {
                     ForEach(others, id: \.self) { path in
                         let url = URL(fileURLWithPath: path, isDirectory: true)
                         Button(recentProjectLabel(path, among: recentProjects)) { openRecent(url) }
@@ -559,7 +638,7 @@ private struct AppShell: View {
                 Button("Close Project", action: closeProject)
             }
         } label: {
-            Label(hasWorkspace ? project.text("name") : "Projects", systemImage: "folder")
+            Label(activeProject?.name ?? (hasWorkspace ? project.text("name") : "Projects"), systemImage: "folder")
                 .font(.headline)
                 .lineLimit(1)
         }
@@ -568,14 +647,45 @@ private struct AppShell: View {
         .disabled(host.busy || host.pending || host.phase == "connecting")
     }
 
+    private func workingFolderMenu(_ item: WorkingProject) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Working folder").font(.caption).foregroundStyle(.secondary)
+            Menu {
+                ForEach(item.folders) { folder in
+                    Button {
+                        openNamedProject(item, folder: folder)
+                    } label: {
+                        let label = recentProjectLabel(folder.path, among: item.folders.map(\.path))
+                        if folder == item.selectedFolder { Label(label, systemImage: "checkmark") }
+                        else { Text(label) }
+                    }
+                }
+                Divider()
+                Button("Edit Working Folders…") { editor = ProjectEditor(project: item) }
+            } label: {
+                Text(item.selectedFolder?.name ?? "Choose Folder").lineLimit(1)
+            }
+            .accessibilityLabel("Working folder")
+            .accessibilityValue(item.selectedFolder?.name ?? "")
+            .help(item.selectedFolder?.path ?? "")
+            .disabled(host.busy || host.pending || host.phase == "connecting")
+        }
+    }
+
     private func newTask() {
         query = ""
         destination = .board
         showingFirstTask = true
     }
 
-    private func changeProject(_ action: @escaping () -> Void) {
+    private func changeProject(_ change: @escaping () -> Void) {
         guard !host.busy, !host.pending else { return }
+        let action = {
+            if !project.rowID.isEmpty, !firstPrompt.isEmpty {
+                folderDrafts[project.rowID] = (firstPrompt, taskEngine)
+            }
+            change()
+        }
         if host.snapshot.rows("runs").contains(where: { activeDetailRuns.contains($0.text("status")) }) {
             pendingProjectChange = action
         } else {
@@ -586,6 +696,8 @@ private struct AppShell: View {
     private func closeProject() {
         changeProject {
             host.disconnect()
+            activeProjectID = nil
+            projectOpening = nil
             destination = .board
             showingFirstTask = false
         }
@@ -597,12 +709,27 @@ private struct AppShell: View {
     }
 
     private func startDemo() {
+        activeProjectID = nil
         resetWorkspaceSelection()
         projectOpening = nil
         firstPrompt = ""
         showingFirstTask = false
         destination = .board
         host.startDemo()
+    }
+
+    private func findPreviousFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Open a previously used folder"
+        panel.prompt = "Open Folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = false
+        panel.begin { result in
+            if result == .OK, let url = panel.url {
+                openRecent(url.standardizedFileURL.resolvingSymlinksInPath())
+            }
+        }
     }
 
     private func openRecent(_ url: URL) {
@@ -612,7 +739,7 @@ private struct AppShell: View {
             return
         }
         let candidate = ProjectCandidate(url: url)
-        if host.phase == "online", host.projectFolder?.standardizedFileURL.path == url.standardizedFileURL.path {
+        if activeProjectID == nil, host.phase == "online", host.projectFolder?.standardizedFileURL.path == url.standardizedFileURL.path {
             navigate(.board)
             return
         }
@@ -625,6 +752,7 @@ private struct AppShell: View {
     }
 
     private func openProject(_ candidate: ProjectCandidate) {
+        activeProjectID = nil
         resetWorkspaceSelection()
         projectOpening = candidate
         firstPrompt = ""
@@ -644,36 +772,45 @@ private struct AppShell: View {
     }
 
     private func createProject() {
-        let panel = NSSavePanel()
-        panel.title = "New Project"
-        panel.prompt = "Create Project"
-        panel.nameFieldLabel = "Project name:"
-        panel.canCreateDirectories = true
-        panel.begin { result in
-            guard result == .OK, let selected = panel.url else { return }
-            changeProject {
-                do {
-                    openProject(ProjectCandidate(url: try createProjectDirectory(selected)))
-                } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                    projectError = "An item already uses that name. Choose a different name or open the existing folder."
-                } catch {
-                    projectError = "Interleave couldn’t create a folder in that location. Choose a different location and try again."
-                }
-            }
-        }
+        editor = ProjectEditor()
     }
 
-    private func chooseProject() {
-        let panel = NSOpenPanel()
-        panel.title = "Open Project"
-        panel.prompt = "Review Folder"
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.begin { result in
-            if result == .OK, let url = panel.url {
-                openRecent(url.standardizedFileURL.resolvingSymlinksInPath())
+    private func saveProject(name: String, folders: [WorkingFolder], existing: WorkingProject?) {
+        guard var item = existing ?? WorkingProject(name: name, folders: folders),
+              item.update(name: name, folders: folders) else { return }
+        openNamedProject(item)
+    }
+
+    private func openNamedProject(_ item: WorkingProject, folder: WorkingFolder? = nil) {
+        guard let folder = folder ?? item.selectedFolder else { return }
+        var next = item
+        guard next.selectFolder(folder) else {
+            missingFolderProject = MissingFolder(project: item, folder: folder)
+            return
+        }
+        func saveSelection() {
+            var projects = savedProjects
+            projects.save(next)
+            workingProjectData = projects.data
+        }
+        if activeProjectID == item.id && activeProject?.selectedFolder == folder && host.phase == "online" && host.projectFolder?.path == folder.path {
+            saveSelection()
+            navigate(.board)
+            return
+        }
+        changeProject {
+            guard folder.isAvailable else {
+                projectError = "“" + folder.name + "” moved or changed. Choose it again in Edit Project."
+                return
             }
+            saveSelection()
+            activeProjectID = next.id
+            projectOpening = nil
+            resetWorkspaceSelection()
+            firstPrompt = ""
+            showingFirstTask = false
+            destination = .board
+            host.openProject(folder.url, savedProject: (next.id, folder))
         }
     }
 
@@ -683,7 +820,7 @@ private struct AppShell: View {
             Text(candidate.url.path)
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
-            Text("The engine receives the task and any file excerpts you select for a handoff.")
+            Text("When you switch engines, you choose which file excerpts to send.")
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -726,7 +863,7 @@ private struct AppMenu: View {
             }
             Divider()
             if requests.isEmpty {
-                Text(host.phase == "online" ? "No requests need input." : "Open the workbench to connect a workspace.")
+                Text(host.phase == "online" ? "No requests need input." : "Open a project to see its requests.")
                     .foregroundStyle(.secondary)
             } else {
                 Text("\(requests.count) waiting for input")
@@ -743,7 +880,7 @@ private struct AppMenu: View {
                     .accessibilityIdentifier("menu-request-\(index)")
                 }
             }
-            Button(host.phase == "online" ? "Open Inbox" : "Open Workbench", action: showInbox)
+            Button(host.phase == "online" ? "Open Inbox" : "Open Projects", action: showInbox)
                 .buttonStyle(.borderedProminent)
         }
         .padding(16)

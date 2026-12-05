@@ -124,7 +124,7 @@ async function verifyBoard(browser, url, liveSnapshot) {
       assert.equal(await board.locator('.board-cards button[data-focus^="board-board-run-"]').getByText("Demo conversation 0", { exact: true }).count(), 2);
       assert.equal(await board.locator("#board-lane-other").getByText("Failed", { exact: true }).count(), 5);
       assert.equal(await board.locator("#board-lane-other").getByText("Cancelled", { exact: true }).count(), 5);
-      assert.equal(await board.locator("#board-lane-other").getByText("Needs reconciliation", { exact: true }).count(), 2);
+      assert.equal(await board.locator("#board-lane-other").getByText("Needs review", { exact: true }).count(), 2);
     }
     assert.equal(await wideBoard.evaluate((board) => board.scrollWidth === board.clientWidth), true);
     const bounds = await wideBoard.locator("h3").evaluateAll((headings) => headings.map((item) => item.getBoundingClientRect().top));
@@ -207,9 +207,9 @@ async function verifyBoard(browser, url, liveSnapshot) {
     await compactChange.tap();
     const compactDialog = compact.getByRole("dialog");
     await compactDialog.getByLabel("New engine", { exact: true }).selectOption("fixture-approval");
-    assert.equal(await compactDialog.getByLabel("Goal for the new engine").inputValue(), "Initial project goal");
-    await compactDialog.getByLabel("Goal for the new engine").fill("Summarize today's observations.");
-    assert.equal(await compactDialog.getByRole("button", { name: "Continue to review" }).isEnabled(), true);
+    assert.equal(await compactDialog.getByLabel("Task for the new engine").inputValue(), "Initial project goal");
+    await compactDialog.getByLabel("Task for the new engine").fill("Summarize today's observations.");
+    assert.equal(await compactDialog.getByRole("button", { name: "Continue" }).isEnabled(), true);
     assert.equal(await compact.evaluate(() => {
       const rect = document.getElementById("dialog").getBoundingClientRect();
       return rect.left >= 0 && rect.right <= innerWidth;
@@ -364,7 +364,7 @@ try {
   assert.equal(await readFile(join(project, "station.json"), "utf8"), '{"station":"Juniper","sample_count":7}\n');
 
   await desktop.getByRole("button", { name: /station\.diff/ }).click();
-  const files = desktop.getByRole("complementary", { name: "Conversation inspector" });
+  const files = desktop.getByRole("complementary", { name: "Task details" });
   const diff = files.getByLabel("Unified diff");
   assert.match(await diff.textContent(), /\+.*Juniper North/);
   await files.getByRole("button", { name: "Back to files" }).click();
@@ -396,12 +396,12 @@ try {
 
   await original.getByRole("button", { name: "Change engine for Inspect the proposed station change" }).click();
   await modal.getByLabel("New engine", { exact: true }).selectOption("fixture-question");
-  assert.equal(await modal.getByLabel("Goal for the new engine").inputValue(), "Compare with the second engine");
-  await modal.getByRole("button", { name: "Continue to review" }).click();
+  assert.equal(await modal.getByLabel("Task for the new engine").inputValue(), "Compare with the second engine");
+  await modal.getByRole("button", { name: "Continue" }).click();
   await modal.getByLabel("station.json", { exact: true }).check();
-  await modal.getByRole("button", { name: "Review transfer" }).click();
+  await modal.getByRole("button", { name: "Review engine change" }).click();
   await modal.getByText(/Artifact: station.json \(revision/).waitFor();
-  await modal.getByText("Destination · Fixture · Questions · Offline", { exact: true }).waitFor();
+  await modal.getByText("Send to · Fixture · Questions · Offline", { exact: true }).waitFor();
   assert.equal((await queryState()).runs.length, priorRuns);
   let releaseHandoff;
   const handoffGate = new Promise((resolve) => { releaseHandoff = resolve; });
@@ -471,7 +471,7 @@ try {
   }
   await files.getByRole("button", { name: "Back to files" }).click();
 
-  await desktop.getByRole("button", { name: "Data", exact: true }).click();
+  await desktop.getByRole("button", { name: "Import and export", exact: true }).click();
   await desktop.getByRole("button", { name: "Export archive" }).click();
   await modal.getByLabel("Review Juniper observations").check();
   await modal.getByLabel("station.json", { exact: true }).check();

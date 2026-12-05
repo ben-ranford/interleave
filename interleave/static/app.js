@@ -19,10 +19,10 @@ const activeStatuses = ["starting", "running", "awaiting_input"];
 const statusNames = {
   starting: "Starting", running: "Running", awaiting_input: "Needs input",
   succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled",
-  interrupted: "Interrupted", reconciled: "Reconciled", imported: "Imported",
+  interrupted: "Interrupted", reconciled: "Reviewed", imported: "Imported",
   pending: "Needs input", submitted: "Submitted", claimed: "Sending", answered: "Answered",
   approved: "Approved", denied: "Denied", expired: "Expired", withdrawn: "Withdrawn",
-  uncertain: "Needs reconciliation", queued: "Queued", dispatching: "Dispatching",
+  uncertain: "Needs review", queued: "Queued", dispatching: "Dispatching",
   sent: "Sent", accepted: "Accepted", rejected: "Rejected",
 };
 const hiddenText = "Open the current launch URL from Interleave to reconnect.";
@@ -465,7 +465,7 @@ function engineChangeBlock(conversation) {
   if (model.pendingCommand) return "Check delivery for the last action first.";
   const status = latestRun(conversation.id)?.status;
   if (activeStatuses.includes(status)) return "Available when the active run ends.";
-  if (status === "interrupted") return "Reconcile the interrupted run first.";
+  if (status === "interrupted") return "Review the interrupted run first.";
   if (!workspaceEngines(conversation).some((route) => route.available && route.id !== conversation.engine)) {
     return "Set up another engine first.";
   }
@@ -727,10 +727,10 @@ function updateComposer() {
   ].filter(Boolean).join(" · ");
   $("engine").disabled = imported || !model.state.engines.length;
   $("prompt").disabled = imported;
-  $("prompt-label").textContent = handoff ? "Goal for the new engine" : conversation ? "Follow-up" : "Task";
+  $("prompt-label").textContent = handoff ? "Task for the new engine" : conversation ? "Follow-up" : "Task";
   $("queue-submit").hidden = !conversation || imported || handoff;
   $("queue-submit").disabled = blocked || !$("prompt").value.trim();
-  $("run-submit").textContent = handoff ? "Preview handoff" : conversation ? "Start run" : "Start task";
+  $("run-submit").textContent = handoff ? "Review engine change" : conversation ? "Start run" : "Start task";
   $("run-submit").disabled = blocked || busy || run?.status === "interrupted" || !selected?.available || !$("prompt").value.trim();
 }
 
@@ -800,7 +800,7 @@ function renderHeader(conversation, run) {
       controls.append(button("Stop run", () => openStop(run), { key: "stop-run", disabled: !model.online }));
     }
     if (["interrupted", "failed", "cancelled"].includes(run.status)) {
-      controls.append(button("Reconcile", () => openReconcile(run), { key: "reconcile-run", disabled: !model.online }));
+      controls.append(button("Review outcome", () => openReconcile(run), { key: "reconcile-run", disabled: !model.online }));
     }
     if (!activeStatuses.includes(run.status) && run.status !== "interrupted") {
       controls.append(button("Delete conversation", () => openDelete(conversation), { key: "delete-session", disabled: !model.online }));
@@ -971,7 +971,7 @@ function renderQueue(queue) {
   const pending = queue.filter((item) => item.status === "queued");
   const paused = Boolean(latest && latest.status !== "succeeded" && latest.status !== "reconciled");
   const uncertain = queue.some((item) => item.status === "uncertain");
-  if (paused) content.append(node("p", "muted", "Finish or reconcile the current run before sending a follow-up."));
+  if (paused) content.append(node("p", "muted", "Wait for this run to finish, or review its outcome if it was interrupted."));
   for (const item of queue) {
     const card = node("article", "item");
     const header = node("div", "section-heading");
@@ -1038,7 +1038,7 @@ function render() {
   $("inbox-count").textContent = pending || "";
   $("queue-count").textContent = queue.filter((item) => item.status === "queued").length || "";
   $("timeline-meta").textContent = runs.length ? runs.length + (runs.length === 1 ? " run" : " runs") : "";
-  $("overview-title").textContent = { inbox: "Inbox", board: "Board", data: "Data" }[model.view];
+  $("overview-title").textContent = { inbox: "Inbox", board: "Board", data: "Import and export" }[model.view];
   $("main-content").classList.toggle("board-view", model.view === "board" || !model.detailOpen);
   $("task-details").hidden = !model.detailOpen;
   $("task-timeline").hidden = !conversation;
@@ -1262,7 +1262,7 @@ function openStop(run) {
 }
 
 function openReconcile(run) {
-  showConfirmation("Reconcile this run?", "Check the outcome with the provider first. Interleave will record your review. It won’t resend the task.", "Confirm reconciliation", "reconcile", { run_id: run.id });
+  showConfirmation("Have you checked how this run ended?", "Check the outcome with the provider first. Interleave will record your review. It won’t resend the task.", "Mark as reviewed", "reconcile", { run_id: run.id });
 }
 
 function openDelete(conversation) {
@@ -1350,7 +1350,7 @@ function openBoardEngine(conversation, displayedEngine) {
   const firstPrompt = model.state.events.find((event) => event.run_id === firstRun?.id && event.kind === "user");
   goal.value = draft.trim() ? draft : firstPrompt?.text || "";
   goal.addEventListener("input", updateReview);
-  const review = confirmButton("Continue to review", () => {
+  const review = confirmButton("Continue", () => {
     const current = conversationFor(conversation.id);
     const blocked = engineChangeBlock(current);
     if (blocked) throw new Error(blocked);
@@ -1372,7 +1372,7 @@ function openBoardEngine(conversation, displayedEngine) {
   }
   content.append(node("p", "muted", "Switching engines starts a new run in this task."),
     field("New engine", "board-handoff-engine", route),
-    field("Goal for the new engine", "board-handoff-goal", goal), dialogActions(review));
+    field("Task for the new engine", "board-handoff-goal", goal), dialogActions(review));
   openDialog("Change engine", content);
 }
 
@@ -1387,7 +1387,7 @@ function openHandoff(conversationId, destination, goal, fromBoard = false) {
     node("p", "muted", [model.state.project?.name, model.state.project?.host, route?.account, route?.model].filter(Boolean).join(" · ")),
     node("pre", "scrollbox", goal),
     pathsField,
-    dialogActions(confirmButton("Review transfer", async () => {
+    dialogActions(confirmButton("Review engine change", async () => {
       const fields = {
         conversation_id: conversationId, engine: destination, text: goal, paths: selectedPaths(pathsField),
         ...reviewedRoute(route),
@@ -1396,15 +1396,15 @@ function openHandoff(conversationId, destination, goal, fromBoard = false) {
       if (content.isConnected && $("dialog").open) showHandoffPreview(fields, result, fromBoard);
     })),
   );
-  openDialog("Prepare engine handoff", content);
+  openDialog("Choose what to send", content);
 }
 
 function showHandoffPreview(fields, result, fromBoard) {
   const content = node("div", "stack");
   const destination = [engineLabel(result.engine), result.account, result.model].filter(Boolean).join(" · ");
-  content.append(node("p", "muted", "Destination · " + destination), node("pre", "scrollbox", result.text));
+  content.append(node("p", "muted", "Send to · " + destination), node("pre", "scrollbox", result.text));
   if (result.exclusions?.length) {
-    content.append(node("h3", "", "Excluded from handoff"));
+    content.append(node("h3", "", "Excluded from this run"));
     const list = node("ul");
     const exclusions = Array.isArray(result.exclusions) ? result.exclusions : [result.exclusions];
     for (const item of exclusions) list.append(node("li", "", item));
@@ -1417,9 +1417,9 @@ function showHandoffPreview(fields, result, fromBoard) {
       $("engine").value = fields.engine;
       updateComposer();
     }
-    completeDialog("Handoff started.");
+    completeDialog("Run started on " + engineLabel(fields.engine) + ".");
   })));
-  openDialog("Review handoff", content);
+  openDialog("Review engine change", content);
 }
 
 async function openArtifact(path, page, expanded = false, listing) {
@@ -1657,7 +1657,7 @@ function openExport() {
       openDialog("Review and redact archive", preview);
     })),
   );
-  openDialog("Export data", content);
+  openDialog("Export archive", content);
 }
 
 $("import-file").addEventListener("change", async (event) => {

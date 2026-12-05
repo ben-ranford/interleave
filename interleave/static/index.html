@@ -39,10 +39,10 @@
         <h1 id="overview-title">Board</h1>
         <button id="new-session" class="button primary" type="button"><span aria-hidden="true">+</span> New task</button>
       </div>
-      <nav class="views" aria-label="Workspace views">
+      <nav class="views" aria-label="Project views">
         <button id="view-board" type="button" aria-pressed="true">Board</button>
         <button id="view-inbox" type="button" aria-pressed="false">Inbox <span id="inbox-count" class="count"></span></button>
-        <button id="view-data" type="button" aria-pressed="false">Data</button>
+        <button id="view-data" type="button" aria-pressed="false">Import and export</button>
       </nav>
       <p id="board-live-status" class="board-live-status muted" role="status" hidden></p>
       <div id="view-content"></div>
@@ -72,7 +72,7 @@
           </form>
         </div>
 
-        <aside id="task-inspector" class="inspector" aria-label="Conversation inspector">
+        <aside id="task-inspector" class="inspector" aria-label="Task details">
           <nav class="views inspector-views" aria-label="Conversation details">
             <button id="show-files" type="button" aria-pressed="true">Files</button>
             <button id="show-queue" type="button" aria-pressed="false">Queue <span id="queue-count" class="count"></span></button>

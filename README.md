@@ -26,7 +26,7 @@ Your conversations and receipts are stored separately.
 
 ## Try the demo
 
-The Mac start screen offers **New Project…**, **Open Existing Folder…**, and an offline demo. Interleave checks for coding tools in the background. Choose **Try Offline Demo** to explore without a provider account. You can also launch the demo directly with `interleave-mac --demo`.
+On the Mac Projects screen, choose **Try Offline Demo** to explore without a provider account. You can also launch the demo directly with `interleave-mac --demo`.
 
 1. Start a run with **Fixture · Questions** and another with **Fixture · Approvals**.
 2. Answer the station question from the Inbox. Open the approval request and deny the proposed change.
@@ -37,9 +37,11 @@ Use `interleave --demo --no-browser` to print the browser launch URL. Press Ctrl
 
 ## Start an Interleave run
 
-1. Choose **New Project…**, open an existing folder, or pick a recent project. The Mac app checks for tools in the background. For the browser, launch `interleave --project /path/to/project`.
-2. Each project opens on its **Board**. Choose **New Task**, describe the work, and check the engine, account, and model before starting. If a provider needs configuration, see [Engine setup](docs/operations.md#choose-an-engine).
+1. On Mac, choose **New Project…**, enter a name, select one or more existing working folders, and choose **Create Project**. To return later, select the project by name. In the browser, launch a single folder with `interleave --project /path/to/folder`.
+2. The **Board** shows tasks for the selected **Working folder**. Switch folders in the sidebar, or choose **Edit Project…** to change the name or folder list. Choose **New Task**, describe the work, and check the engine, account, and model before starting. If a provider needs configuration, see [Engine setup](docs/operations.md#choose-an-engine).
 3. Cards show the engine and run status. Select a card to open its conversation or change engines. **Inbox** holds questions and approvals that need your input.
+
+For tasks from an earlier Mac version, open **Previously opened folders** on the Projects screen and choose **Find Previous Folder…**. Select the original working folder to see its history.
 
 To pick up a review later, reopen the same project and check **Inbox**. See [Return to a request](docs/operations.md#return-to-a-request) for pending, settled, and expired requests.
 

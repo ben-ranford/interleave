@@ -91,8 +91,8 @@ struct InboxView: View {
                             inspector(selected, compact: false)
                         } else {
                             VStack(alignment: .leading, spacing: 12) {
-                                SectionLabel("Request inspector")
-                                Text("Select a request to review its scope and destination.")
+                                SectionLabel("Request details")
+                                Text("Select a request to see what it asks you to approve or answer.")
                                     .foregroundStyle(.secondary)
                             }
                             .padding(19)
@@ -170,7 +170,7 @@ struct InboxView: View {
         let files = requestEvidenceFiles(in: host.snapshot, conversationID: conversationID, imported: imported)
         let receipts = requestDecisionReceipts(request, in: host.snapshot)
         return VStack(alignment: .leading, spacing: 12) {
-            SectionLabel("Request inspector")
+            SectionLabel("Request details")
             Text(question ? "Question" : "Approval request")
                 .font(.title3.weight(.semibold))
             StatusPill(nativeStatus(state), tint: nativeStatusColor(state))

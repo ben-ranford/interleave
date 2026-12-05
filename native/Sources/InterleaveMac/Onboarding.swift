@@ -60,9 +60,12 @@ struct ProjectStartView: View {
     let tools: ToolCheck
     let hasSelectedHost: Bool
     let recentProjects: [String]
+    let savedProjects: [WorkingProject]
+    let openSaved: (WorkingProject) -> Void
     let newProject: () -> Void
-    let chooseProject: () -> Void
     let openRecent: (URL) -> Void
+    let findPreviousFolder: () -> Void
+    let hasFolderHistory: Bool
     let openDemo: () -> Void
     let scan: () -> Void
     let reconnect: () -> Void
@@ -84,11 +87,10 @@ struct ProjectStartView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                ScreenHeading(recentProjects.isEmpty ? "Start a project" : "Projects", subtitle: "")
+                ScreenHeading("Projects", subtitle: "")
                 AdaptiveControls {
                     Button("New Project…", systemImage: "folder.badge.plus", action: newProject)
                         .buttonStyle(.borderedProminent)
-                    Button("Open Existing Folder…", systemImage: "folder", action: chooseProject)
                 }
                 .disabled(phase == "connecting")
 
@@ -105,30 +107,57 @@ struct ProjectStartView: View {
                     }
                 }
 
-                if !recentProjects.isEmpty {
-                    VStack(alignment: .leading, spacing: 7) {
-                        SectionLabel("Recent projects")
-                        ForEach(recentProjects, id: \.self) { path in
-                            let url = URL(fileURLWithPath: path, isDirectory: true)
-                            Button { openRecent(url) } label: {
+                if !savedProjects.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        SectionLabel("Your projects")
+                        ForEach(savedProjects) { item in
+                            Button { openSaved(item) } label: {
                                 Label {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(url.lastPathComponent).font(.callout.weight(.medium))
-                                        Text(url.deletingLastPathComponent().path)
+                                        Text(item.name).font(.headline)
+                                        Text(item.folders.count == 1 ? item.folders[0].name : "\(item.folders.count) working folders")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
                                     }
-                                } icon: {
-                                    Image(systemName: "folder")
-                                }
+                                } icon: { Image(systemName: "folder") }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .help(path)
+                            .accessibilityLabel(item.name)
+                            .padding(.vertical, 4)
                         }
+                    }
+                    .disabled(phase == "connecting")
+                }
+
+                if !recentProjects.isEmpty || hasFolderHistory {
+                    DisclosureGroup("Previously opened folders") {
+                        VStack(alignment: .leading, spacing: 7) {
+                            ForEach(recentProjects, id: \.self) { path in
+                                let url = URL(fileURLWithPath: path, isDirectory: true)
+                                Button { openRecent(url) } label: {
+                                    Label {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(url.lastPathComponent).font(.callout.weight(.medium))
+                                            Text(url.deletingLastPathComponent().path)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                    } icon: {
+                                        Image(systemName: "folder")
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(path)
+                            }
+                            Button("Find Previous Folder…", action: findPreviousFolder)
+                        }
+                        .padding(.top, 6)
                     }
                     .disabled(phase == "connecting")
                 }
@@ -193,11 +222,6 @@ struct ProjectStartView: View {
             .frame(maxWidth: .infinity)
         }
     }
-}
-
-func createProjectDirectory(_ selected: URL, fileManager: FileManager = .default) throws -> URL {
-    try fileManager.createDirectory(at: selected, withIntermediateDirectories: false)
-    return selected.standardizedFileURL.resolvingSymlinksInPath()
 }
 
 struct ProjectFolderIdentity: Codable, Equatable {

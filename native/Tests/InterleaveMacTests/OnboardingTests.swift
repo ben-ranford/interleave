@@ -19,9 +19,9 @@ struct OnboardingTests {
     @Test
     func returningProjectTrustRequiresTheSameFolder() throws {
         let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-        let root = try createProjectDirectory(temp.appendingPathComponent(UUID().uuidString))
+        let root = try createFixtureDirectory(temp.appendingPathComponent(UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: root) }
-        let folder = try createProjectDirectory(root.appendingPathComponent("App"))
+        let folder = try createFixtureDirectory(root.appendingPathComponent("App"))
         let trusted = try #require(ProjectFolderIdentity(folder))
         #expect(ProjectFolderIdentity(folder) == trusted)
         let moved = root.appendingPathComponent("Old")
@@ -30,24 +30,9 @@ struct OnboardingTests {
         try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: moved)
         #expect(ProjectFolderIdentity(folder) == nil)
         try FileManager.default.removeItem(at: folder)
-        _ = try createProjectDirectory(folder)
+        _ = try createFixtureDirectory(folder)
         #expect(ProjectFolderIdentity(folder) != trusted)
         #expect(recentProjectLabel("/one/App", among: ["/one/App", "/two/App"]) == "/one/App")
-    }
-
-    @Test
-    func projectCreationIsExclusiveAndPreservesExistingFiles() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let target = root.appendingPathComponent("Juniper", isDirectory: true)
-        let created = try createProjectDirectory(target)
-        #expect(created == target.resolvingSymlinksInPath())
-        let marker = created.appendingPathComponent("notes.txt")
-        try Data("Keep this".utf8).write(to: marker)
-        #expect(throws: CocoaError.self) { try createProjectDirectory(target) }
-        let contents = try Data(contentsOf: marker)
-        #expect(contents == Data("Keep this".utf8))
     }
 
     @MainActor
@@ -95,4 +80,9 @@ struct OnboardingTests {
         #expect(tools.first?.id == "herdr")
         #expect(tools.first?.status == .needsSetup)
     }
+}
+
+func createFixtureDirectory(_ selected: URL, fileManager: FileManager = .default) throws -> URL {
+    try fileManager.createDirectory(at: selected, withIntermediateDirectories: false)
+    return selected.standardizedFileURL.resolvingSymlinksInPath()
 }

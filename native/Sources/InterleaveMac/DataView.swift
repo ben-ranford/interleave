@@ -33,7 +33,7 @@ struct DataView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                ScreenHeading("Data", subtitle: "Export selected conversations and files, or open a read-only archive.")
+                ScreenHeading("Import and Export", subtitle: "Export selected conversations and files, or open a read-only archive.")
                 AdaptiveControls {
                     Button("Export Archive…", systemImage: "square.and.arrow.up") { sheet = .export }
                         .buttonStyle(.borderedProminent)
@@ -254,7 +254,7 @@ private struct ArchiveExportView: View {
                     .border(.quaternary)
                     .accessibilityLabel("Archive JSON")
             } else {
-                DetailSheetHeader(title: "Export data", description: "Choose conversations and files to include in the archive.")
+                DetailSheetHeader(title: "Export Archive", description: "Choose conversations and files to include in the archive.")
                 HSplitView {
                     VStack(alignment: .leading, spacing: 6) {
                         SectionLabel("Conversations")

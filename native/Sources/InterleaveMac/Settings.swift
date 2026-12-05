@@ -22,10 +22,10 @@ struct MacSettings: View {
             ScreenHeading("Settings", subtitle: "")
                 .listRowBackground(Color.clear)
 
-            Section("Coding harnesses") {
+            Section("Coding Tools") {
                 HarnessSetupView()
                 if engines.isEmpty {
-                    Text("Open a workspace to see which engines are available.")
+                    Text("Open a project to see which engines are available.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(engines, id: \.rowID) { engine in
@@ -70,15 +70,15 @@ struct MacSettings: View {
                 }
                 .disabled(host.busy || host.pending || host.phase == "connecting")
                 if connected {
-                    Text("Host changes apply the next time you open a workspace.")
+                    Text("Host changes apply the next time you open a project.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Section("Workspace") {
+            Section("Projects") {
                 AdaptiveControls {
-                    Button("Open Project…", action: chooseProject)
+                    Button("New Project…", action: chooseProject)
                     Button("Open Offline Demo", action: openDemo)
                     if projectOpen || connected {
                         Button("Close Project", action: closeProject)
@@ -144,7 +144,7 @@ struct MacSettings: View {
     private func confirmExecutable(_ url: URL) -> some View {
         let canExecute = FileManager.default.isExecutableFile(atPath: url.path)
         return VStack(alignment: .leading, spacing: 15) {
-            ScreenHeading("Use this executable?", subtitle: "Interleave will run this local program when you open a workspace.")
+            ScreenHeading("Use this program?", subtitle: "Interleave will run this local program when you open a project.")
             Text(url.path)
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)

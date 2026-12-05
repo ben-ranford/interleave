@@ -341,7 +341,7 @@ struct BoardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             AdaptiveControls {
-                Button(entry.followUpID == nil ? "Open in Workbench" : "Open Queue") {
+                Button(entry.followUpID == nil ? "Open Conversation" : "Open Queue") {
                     if entry.followUpID != nil {
                         followUp = entry
                     } else {
@@ -390,7 +390,7 @@ struct BoardView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HerdrSessionsView()
                     if host.isDemoWorkspace {
-                        Button("Open Project…") {
+                        Button("New Project…") {
                             showingHerdr = false
                             chooseProject()
                         }

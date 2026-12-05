@@ -76,19 +76,19 @@ struct HandoffView: View {
 
     private var configure: some View {
         VStack(alignment: .leading, spacing: 12) {
-            DetailSheetHeader(title: "Prepare engine handoff", description: project)
+            DetailSheetHeader(title: "Change Engine", description: project)
             LabeledContent("Current engine", value: engineName(source, in: host.snapshot))
-            Picker("Destination", selection: $destination) {
+            Picker("New engine", selection: $destination) {
                 Text("Choose an engine").tag("")
                 ForEach(alternatives, id: \.idForDetail) { engine in
                     Text(engine.detailEngineLabel).tag(engine.text("id"))
                 }
             }
-            Text("Task and context").font(.headline)
+            Text("Task for the new engine").font(.headline)
             TextEditor(text: $text)
                 .frame(height: 75)
                 .border(.quaternary)
-                .accessibilityLabel("Task and context")
+                .accessibilityLabel("Task for the new engine")
             Text("Include file excerpts").font(.headline)
             if files.isEmpty {
                 Text("No supported project files.").foregroundStyle(.secondary)
@@ -110,7 +110,7 @@ struct HandoffView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Review Handoff") { prepare() }
+                Button("Review Engine Change") { prepare() }
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSwitch || route.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -127,10 +127,10 @@ struct HandoffView: View {
             || route.text("account") != item.preview.text("account")
             || route.text("model") != item.preview.text("model")
         return VStack(alignment: .leading, spacing: 12) {
-            DetailSheetHeader(title: "Review handoff", description: project)
+            DetailSheetHeader(title: "Review Engine Change", description: project)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    LabeledContent("Destination") {
+                    LabeledContent("Send to") {
                         Text(reviewedRoute).fixedSize(horizontal: false, vertical: true)
                     }
                     Text(item.preview.text("text"))
@@ -142,7 +142,7 @@ struct HandoffView: View {
                         .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 6))
                     if let excluded = item.preview["exclusions"] as? [String], !excluded.isEmpty {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("Excluded from handoff").font(.headline)
+                            Text("Excluded from this run").font(.headline)
                             ForEach(excluded, id: \.self) { value in
                                 Label(value, systemImage: "minus").font(.callout).foregroundStyle(.secondary)
                             }
@@ -150,7 +150,7 @@ struct HandoffView: View {
                     }
                 }
             }
-            if changed { DetailError(message: "The destination changed. Go back to review the handoff again.") }
+            if changed { DetailError(message: "The engine, account, or model changed. Go back to review it again.") }
             if let runBlocker { DetailError(message: runBlocker) }
             if !failure.isEmpty { DetailError(message: failure) }
             HStack {
@@ -202,7 +202,7 @@ struct HandoffView: View {
 
 func handoffRunBlocker(_ latestStatus: String) -> String? {
     if activeDetailRuns.contains(latestStatus) { return "You can change engines when the current run ends." }
-    if latestStatus == "interrupted" { return "Reconcile the interrupted run to change engines." }
+    if latestStatus == "interrupted" { return "Review the interrupted run before changing engines." }
     return nil
 }
 

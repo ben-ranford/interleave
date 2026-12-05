@@ -2,7 +2,7 @@
 
 ## Choose an engine
 
-Configure the provider on the machine running Interleave. For CLI profiles, install the program and make sure your shell can find it. In the Mac app, open a project and check **Settings → Coding harnesses** for setup details and readiness.
+Configure the provider on the machine running Interleave. For CLI profiles, install the program and make sure your shell can find it. In the Mac app, open a project and check **Settings → Coding Tools** for setup details and readiness.
 
 If your configuration uses shell environment variables or a custom `PATH`, quit Interleave and start the app directly from that shell.
 
@@ -38,7 +38,7 @@ The host opens one project per process. Use another host process to open another
 
 ## Manage Interleave runs
 
-- On Mac, select a card on **Board**, then choose **Open in Workbench** for a run or **Open Queue** for a follow-up. In the browser, select the card to open the run or follow-up directly. Choose **Stop Run** to stop the current turn.
+- On Mac, select a card on **Board**, then choose **Open Conversation** for a run or **Open Queue** for a follow-up. In the browser, select the card to open the run or follow-up directly. Choose **Stop Run** to stop the current turn.
 - Go to **Inbox** to answer questions and review approvals. If you need to confirm delivery, open **Receipts** from the conversation.
 - Save a draft in the conversation or use **Queue Follow-up** to prepare another turn. Open **Queue** and choose **Review Dispatch** to send a queued task.
 - In a finished conversation, use **Switch Engine** to choose another engine and review the text and excerpts it will receive.
