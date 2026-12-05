@@ -14,6 +14,7 @@ import sys
 import webbrowser
 
 from . import __version__
+from .discovery import discover_tools
 from .fixtures import prepare_demo
 from .herdr import default_endpoint
 from .host import CommandError, Workbench
@@ -170,6 +171,7 @@ def main():
     project_source = parser.add_mutually_exclusive_group(required=True)
     project_source.add_argument("--project", type=Path, help="Trusted project folder")
     project_source.add_argument("--demo", action="store_true", help="Open the offline demo")
+    project_source.add_argument("--discover", action="store_true", help="Report local coding tools as JSON")
     parser.add_argument("--db", type=Path, help="SQLite file outside the project")
     parser.add_argument("--port", type=int, default=0, help="Loopback port (0 selects a free port)")
     parser.add_argument("--no-browser", action="store_true", help="Print the launch URL")
@@ -177,6 +179,9 @@ def main():
     parser.add_argument("--herdr-socket", type=Path, help="Connect to a custom local Herdr socket")
     parser.add_argument("--herdr-terminal", help="Herdr terminal ID to observe, such as t7")
     args = parser.parse_args()
+    if args.discover:
+        print(json.dumps(discover_tools(), separators=(",", ":")))
+        return 0
     if not 0 <= args.port <= 65535:
         parser.error("choose a port between 0 and 65535")
     if args.demo and (args.herdr or args.herdr_socket is not None or args.herdr_terminal is not None):

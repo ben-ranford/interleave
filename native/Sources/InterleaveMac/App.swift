@@ -8,15 +8,12 @@ struct InterleaveApp: App {
     @State private var destination: Destination = .inbox
     @State private var selection: SessionSelection?
     @State private var inboxSelection: String?
-    @State private var showingGettingStarted = GettingStartedStep.opensOnLaunch(
-        hasFinished: UserDefaults.standard.bool(forKey: GettingStartedStep.finishedKey),
-        arguments: ProcessInfo.processInfo.arguments
-    )
+    @State private var showingFirstTask = false
 
     var body: some Scene {
         Window("Interleave", id: "workbench") {
             AppShell(destination: $destination, selection: $selection, inboxSelection: $inboxSelection,
-                     showingGettingStarted: $showingGettingStarted, navigate: navigate)
+                     showingFirstTask: $showingFirstTask, navigate: navigate)
                 .environmentObject(host)
                 .environmentObject(workbenchDrafts)
                 .tint(workbenchAccent)
@@ -38,7 +35,7 @@ struct InterleaveApp: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
             GettingStartedCommands {
-                showingGettingStarted = true
+                showingFirstTask = host.phase == "online" && projectEntry(host.snapshot) == .firstTask
                 destination = .inbox
             }
             CommandMenu("Workspace") {
@@ -66,9 +63,7 @@ struct InterleaveApp: App {
     }
 
     private func navigate(to target: Destination) {
-        if target == .inbox && !host.snapshot.obj("project").text("id").isEmpty {
-            showingGettingStarted = false
-        }
+        if target != .settings { showingFirstTask = false }
         destination = target
     }
 }
@@ -114,9 +109,16 @@ private struct AppShell: View {
     @Binding var destination: Destination
     @Binding var selection: SessionSelection?
     @Binding var inboxSelection: String?
-    @Binding var showingGettingStarted: Bool
+    @Binding var showingFirstTask: Bool
     let navigate: (Destination) -> Void
     @State private var projectCandidate: ProjectCandidate?
+    @State private var projectError: String?
+    @State private var projectOpening: URL?
+    @State private var firstPrompt = ""
+    @State private var toolCheck = ToolCheck.checking
+    @State private var toolCheckVersion = 0
+    @State private var showingFirstTaskHerdr = false
+    @AppStorage("RecentProjectFolders") private var recentProjectData = Data()
     @State private var startRequested = false
     @State private var boardPresentation = BoardPresentation()
     @State private var query = ""
@@ -135,7 +137,9 @@ private struct AppShell: View {
     }
     private var conversations: [JSONObject] { Array(host.snapshot.rows("conversations").reversed()) }
     private var searchInput: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var showingGuide: Bool { showingGettingStarted && destination == .inbox }
+    private var recentProjects: [String] {
+        (try? JSONDecoder().decode([String].self, from: recentProjectData)) ?? []
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -155,7 +159,7 @@ private struct AppShell: View {
                 .padding(.bottom, 10)
 
                 List {
-                    ForEach(Destination.allCases, id: \.self) { item in
+                    ForEach(hasWorkspace ? Destination.allCases : [.settings], id: \.self) { item in
                         sidebarLink(item.title, icon: item.icon, selected: item == destination) {
                             query = ""
                             navigate(item)
@@ -186,7 +190,8 @@ private struct AppShell: View {
 
                 Divider()
                 Menu {
-                    Button("Open Project…", action: chooseProject)
+                    Button("New Project…", action: createProject)
+                    Button("Open Existing Folder…", action: chooseProject)
                     Button("Open Offline Demo", action: openDemo)
                     if host.phase != "idle" {
                         Button("Disconnect Host") { host.disconnect() }
@@ -217,9 +222,7 @@ private struct AppShell: View {
                     Divider()
                 }
                 Group {
-                    if showingGuide {
-                        gettingStartedScreen
-                    } else if hasWorkspace && destination != .settings {
+                    if hasWorkspace && destination != .settings && !showingFirstTask {
                         screen.searchable(text: $query, placement: .toolbar, prompt: "Search this workspace")
                     } else {
                         screen
@@ -230,7 +233,7 @@ private struct AppShell: View {
             .background(Color(nsColor: .windowBackgroundColor))
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if destination != .settings && !showingGuide {
+                    if destination != .settings && hasWorkspace && !showingFirstTask {
                         Button("New Run…", systemImage: "square.and.pencil") { startRequested = true }
                             .disabled(!canStart)
                             .keyboardShortcut("n", modifiers: .command)
@@ -252,19 +255,29 @@ private struct AppShell: View {
             projectReview(candidate.url)
         }
         .sheet(isPresented: $startRequested) {
-            StartRunSheet { conversationID, runID in
-                if showingGuide { finishGettingStarted() }
-                showConversation(conversationID, runID)
-            }
-            .environmentObject(host)
+            StartRunSheet(onStart: showConversation)
+                .environmentObject(host)
         }
-        .onChange(of: showingGuide) { _, _ in query = "" }
-        .onChange(of: project.text("id")) { _, _ in
-            selection = nil
-            inboxSelection = nil
-            boardPresentation = BoardPresentation()
-            query = ""
-            startRequested = false
+        .alert("Couldn’t create project", isPresented: Binding(
+            get: { projectError != nil },
+            set: { if !$0 { projectError = nil } }
+        )) {
+            Button("OK") { projectError = nil }
+        } message: {
+            Text(projectError ?? "")
+        }
+        .onChange(of: hasWorkspace, initial: true) { _, open in
+            columns = open ? .all : .detailOnly
+        }
+        .onChange(of: host.phase) { _, phase in
+            if phase == "online", let projectOpening {
+                rememberProject(projectOpening)
+                self.projectOpening = nil
+                resumeProject()
+            }
+        }
+        .onChange(of: project.text("id")) { _, id in
+            if id.isEmpty { resetWorkspaceSelection() }
         }
     }
 
@@ -272,8 +285,8 @@ private struct AppShell: View {
     private var screen: some View {
         if destination == .settings {
             VStack(alignment: .leading, spacing: 0) {
-                if showingGettingStarted {
-                    Button("Back to Getting Started", systemImage: "chevron.left") {
+                if showingFirstTask || !hasWorkspace {
+                    Button(showingFirstTask && hasWorkspace ? "Back to Task" : "Back to Projects", systemImage: "chevron.left") {
                         destination = .inbox
                     }
                     .buttonStyle(.borderless)
@@ -284,6 +297,36 @@ private struct AppShell: View {
             }
         } else if !hasWorkspace {
             welcomeScreen
+        } else if showingFirstTask {
+            ScrollView {
+                StartRunForm(
+                    prompt: $firstPrompt,
+                    firstTask: true,
+                    cancel: { showingFirstTask = false },
+                    openSettings: { destination = .settings },
+                    openHerdr: host.isDemoWorkspace ? nil : { showingFirstTaskHerdr = true },
+                    onStart: { conversationID, runID in
+                        firstPrompt = ""
+                        showingFirstTask = false
+                        showConversation(conversationID, runID)
+                    }
+                )
+                .padding(24)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .sheet(isPresented: $showingFirstTaskHerdr) {
+                VStack(alignment: .leading, spacing: 14) {
+                    DetailSheetHeader(title: "Herdr sessions", description: "")
+                    ScrollView { HerdrSessionsView() }
+                        .frame(idealHeight: 200, maxHeight: 360)
+                    Button("Done") { showingFirstTaskHerdr = false }
+                        .keyboardShortcut(.cancelAction)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(24)
+                .frame(width: 500)
+            }
         } else if !searchInput.isEmpty {
             searchScreen
         } else {
@@ -323,59 +366,34 @@ private struct AppShell: View {
         }
     }
 
-    private var gettingStartedScreen: some View {
-        GettingStartedView(
-            step: GettingStartedStep(phase: host.phase, hasWorkspace: hasWorkspace),
-            isDemo: host.isDemoWorkspace,
-            canStart: canStart,
+    private var welcomeScreen: some View {
+        ProjectStartView(
+            phase: host.phase,
             hostError: host.errorMessage,
-            openDemo: openDemo,
+            tools: toolCheck,
+            hasSelectedHost: host.hasSelectedHostExecutable,
+            recentProjects: recentProjects,
+            newProject: createProject,
             chooseProject: chooseProject,
+            openRecent: { projectCandidate = ProjectCandidate(url: $0.resolvingSymlinksInPath()) },
+            openDemo: openDemo,
+            scan: { Task { await checkTools(useSelectedHost: host.hasSelectedHostExecutable) } },
             reconnect: host.reconnect,
-            openSettings: { destination = .settings },
-            finish: { finishGettingStarted() },
-            startRun: { startRequested = true },
-            openBoard: { finishGettingStarted(at: .board) }
+            openSettings: { destination = .settings }
         )
+        .task(id: host.resolvedHostExecutable) { await checkTools() }
     }
 
-    private var welcomeScreen: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                ScreenHeading("Open a workspace", subtitle: "Conversation history stays on this Mac.")
-                VStack(alignment: .leading, spacing: 10) {
-                    Button(action: openDemo) {
-                        ShellRow(title: "Juniper demo", subtitle: "Try questions and approvals without an account.",
-                                 icon: "sparkles", badge: "Offline", tint: .indigo)
-                    }
-                    .buttonStyle(.plain)
-                    Button(action: chooseProject) {
-                        ShellRow(title: "Open Project…", subtitle: "Choose the folder Interleave can read.",
-                                 icon: "folder", badge: "This Mac", tint: .secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .disabled(host.phase == "connecting")
-                if host.phase == "connecting" {
-                    ProgressView("Starting the local host…")
-                        .controlSize(.small)
-                }
-                if host.phase == "offline" {
-                    if let errorMessage = host.errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    AdaptiveControls {
-                        Button("Try Again") { host.reconnect() }
-                        Button("Open Settings") { destination = .settings }
-                    }
-                }
-            }
-            .padding(26)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func checkTools(useSelectedHost: Bool = false) async {
+        toolCheckVersion += 1
+        let version = toolCheckVersion
+        if host.hasSelectedHostExecutable && !useSelectedHost {
+            toolCheck = .selectedHost
+            return
         }
+        toolCheck = .checking
+        let result = await host.discoverTools(useSelectedHost: useSelectedHost).map(ToolCheck.results) ?? .failed
+        if !Task.isCancelled, version == toolCheckVersion { toolCheck = result }
     }
 
     private var searchScreen: some View {
@@ -487,22 +505,75 @@ private struct AppShell: View {
 
     private func showConversation(_ conversationID: String, _ runID: String?) {
         guard !conversationID.isEmpty else { return }
+        showingFirstTask = false
         selection = SessionSelection(conversationID: conversationID, runID: runID)
         query = ""
         destination = .workbench
     }
 
-    private func finishGettingStarted(at target: Destination = .inbox) {
-        UserDefaults.standard.set(true, forKey: GettingStartedStep.finishedKey)
-        showingGettingStarted = false
+    private func resetWorkspaceSelection() {
+        selection = nil
+        inboxSelection = nil
+        boardPresentation = BoardPresentation()
         query = ""
-        destination = target
+        startRequested = false
+    }
+
+    private func resumeProject() {
+        switch projectEntry(host.snapshot) {
+        case .firstTask:
+            showingFirstTask = true
+        case .inbox:
+            showingFirstTask = false
+            destination = .inbox
+        case .conversation(let id):
+            showingFirstTask = false
+            showConversation(id, nil)
+        }
     }
 
     private func openDemo() {
-        query = ""
+        resetWorkspaceSelection()
+        projectOpening = nil
+        firstPrompt = ""
         destination = .inbox
+        showingFirstTask = true
         host.startDemo()
+    }
+
+    private func openProject(_ folder: URL) {
+        resetWorkspaceSelection()
+        projectOpening = folder
+        firstPrompt = ""
+        destination = .inbox
+        showingFirstTask = true
+        query = ""
+        host.openProject(folder)
+    }
+
+    private func rememberProject(_ folder: URL) {
+        let projects = [folder.path] + recentProjects.filter { $0 != folder.path }
+        if let data = try? JSONEncoder().encode(Array(projects.prefix(5))) {
+            recentProjectData = data
+        }
+    }
+
+    private func createProject() {
+        let panel = NSSavePanel()
+        panel.title = "New Project"
+        panel.prompt = "Create Project"
+        panel.nameFieldLabel = "Project name:"
+        panel.canCreateDirectories = true
+        panel.begin { result in
+            guard result == .OK, let selected = panel.url else { return }
+            do {
+                openProject(try createProjectDirectory(selected))
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                projectError = "An item already uses that name. Choose a different name or open the existing folder."
+            } catch {
+                projectError = "Interleave couldn’t create a folder in that location. Choose a different location and try again."
+            }
+        }
     }
 
     private func chooseProject() {
@@ -533,9 +604,7 @@ private struct AppShell: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Trust & Open") {
                     projectCandidate = nil
-                    destination = .inbox
-                    query = ""
-                    host.openProject(url)
+                    openProject(url)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(host.busy || host.phase == "connecting")

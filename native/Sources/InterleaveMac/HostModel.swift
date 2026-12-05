@@ -13,6 +13,10 @@ final class HostModel: ObservableObject {
         didSet { preferences.set(hostExecutable?.path, forKey: "HostExecutable") }
     }
 
+    var hasSelectedHostExecutable: Bool {
+        hostExecutable != nil || environment["INTERLEAVE_HOST_EXECUTABLE"] != nil
+    }
+
     var resolvedHostExecutable: URL? {
         if let hostExecutable {
             return isExecutable(hostExecutable) ? hostExecutable : nil
@@ -21,6 +25,10 @@ final class HostModel: ObservableObject {
             let url = URL(fileURLWithPath: configured)
             return configured.hasPrefix("/") && isExecutable(url) ? url : nil
         }
+        return automaticHostExecutable
+    }
+
+    private var automaticHostExecutable: URL? {
         if isHomebrewBundle {
             guard let packagedHost else { return nil }
             let executable = packagedHost.executable.resolvingSymlinksInPath()
@@ -98,6 +106,27 @@ final class HostModel: ObservableObject {
     var isDemoWorkspace: Bool {
         if case .demo = workspace { return true }
         return false
+    }
+
+    var projectFolder: URL? {
+        if case .project(let folder) = workspace { return folder }
+        return nil
+    }
+
+    private var childEnvironment: [String: String] {
+        var child = environment
+        let standardPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        child["PATH"] = [environment["PATH"], standardPath].compactMap { $0 }.joined(separator: ":")
+        return child
+    }
+
+    func discoverTools(useSelectedHost: Bool = false) async -> [DiscoveredTool]? {
+        guard useSelectedHost || !hasSelectedHostExecutable,
+              let executable = useSelectedHost ? resolvedHostExecutable : automaticHostExecutable else { return nil }
+        let environment = childEnvironment
+        return await Task.detached {
+            ToolDiscoveryProcess.run(executable: executable, environment: environment)
+        }.value
     }
 
     func startDemo() {
@@ -225,9 +254,6 @@ final class HostModel: ObservableObject {
         case .project(let directory):
             arguments += ["--project", directory.path]
         }
-        var childEnvironment = environment
-        let standardPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        childEnvironment["PATH"] = [environment["PATH"], standardPath].compactMap { $0 }.joined(separator: ":")
         let owned = HostProcess()
         process = owned
         let current = generation

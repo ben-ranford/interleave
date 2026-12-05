@@ -26,7 +26,7 @@ Your conversations and receipts are stored separately.
 
 ## Try the demo
 
-On first launch, the Mac app offers an offline demo or a local project. Choose **Try Offline Demo** to explore without a provider account. You can reopen the guide from **Help → Getting Started…** or launch the demo directly with `interleave-mac --demo`.
+The Mac start screen offers **New Project…**, **Open Existing Folder…**, and an offline demo. Interleave checks for coding tools in the background. Choose **Try Offline Demo** to explore without a provider account. You can also launch the demo directly with `interleave-mac --demo`.
 
 1. Start a run with **Fixture · Questions** and another with **Fixture · Approvals**.
 2. Answer the station question from the Inbox. Open the approval request and deny the proposed change.
@@ -37,9 +37,9 @@ Use `interleave --demo --no-browser` to print the browser launch URL. Press Ctrl
 
 ## Start an Interleave run
 
-1. Choose **Open Project…** in the Mac app, or run `interleave --project /path/to/project` for the browser workbench.
-2. Set up Codex, Claude Code, Grok, or Google Antigravity. Check its status under **Settings → Coding harnesses** on Mac or under the **Engine** picker in the browser. [Engine setup](docs/operations.md#choose-an-engine)
-3. Choose **New Run…**, select the engine, and enter your task. On Mac, use **Review Destination** to check the account and model before you send it. In the browser, check them next to the **Engine** picker.
+1. On Mac, choose **New Project…** to create a folder or **Open Existing Folder…** to work in one you already have. For the browser workbench, use `interleave --project /path/to/project`.
+2. The Mac app checks this Mac for Codex, Claude Code, Grok, Google Antigravity, and Herdr. A tool’s setup details show what Interleave found locally. Check a managed tool under **Settings → Coding harnesses** or the browser’s **Engine** picker. [Engine setup](docs/operations.md#choose-an-engine)
+3. Enter your first task when the project opens on Mac. For later tasks, choose **New Run…**. On Mac, use **Review Destination** to check the account and model before you send it. In the browser, choose **New run** and check the account and model next to the **Engine** picker.
 4. Select a card on **Board**. On Mac, choose **Open in Workbench** for a run or **Open Queue** for a follow-up. Answer questions and review approvals in **Inbox**.
 
 To pick up a review later, reopen the same project and check **Inbox**. See [Return to a request](docs/operations.md#return-to-a-request) for pending, settled, and expired requests.
