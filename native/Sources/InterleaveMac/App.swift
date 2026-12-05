@@ -10,6 +10,7 @@ struct InterleaveApp: App {
     @State private var selection: SessionSelection?
     @State private var inboxSelection: String?
     @State private var showingFirstTask = false
+    @State private var checkingFromMenu = false
 
     var body: some Scene {
         Window("Interleave", id: "workbench") {
@@ -45,7 +46,7 @@ struct InterleaveApp: App {
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
-            UpdateCommands(updates: updates)
+            UpdateCommands(updates: updates, checkingFromMenu: $checkingFromMenu)
             GettingStartedCommands {
                 navigate(to: .board)
             }

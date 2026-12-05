@@ -11,19 +11,23 @@ func updatePresentationWindow() -> NSWindow? {
 struct UpdateCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var updates: UpdateModel
+    @Binding var checkingFromMenu: Bool
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") {
-                if updatePresentationWindow() == nil { openWindow(id: "workbench") }
-                Task { await checkForUpdates() }
+                let window = updatePresentationWindow()
+                if window == nil { openWindow(id: "workbench") }
+                checkingFromMenu = true
+                Task { await checkForUpdates(in: window) }
             }
-            .disabled(updates.isChecking || updates.installing)
+            .disabled(checkingFromMenu || updates.isChecking || updates.installing)
         }
     }
 
     @MainActor
-    private func checkForUpdates() async {
+    private func checkForUpdates(in originalWindow: NSWindow?) async {
+        defer { checkingFromMenu = false }
         guard let result = await updates.check(manual: true) else { return }
         let detail: String
         switch result {
@@ -34,14 +38,18 @@ struct UpdateCommands: Commands {
         default:
             return
         }
-        guard let window = updatePresentationWindow() else { return }
+        guard let window = originalWindow ?? updatePresentationWindow() else { return }
+        // SwiftUI and AppKit manage their sheets separately. Wait until the editor closes.
+        while window.isVisible && (window.attachedSheet != nil || NSApp.modalWindow != nil) {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        }
+        guard window.isVisible, !Task.isCancelled else { return }
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = result.title
         alert.informativeText = detail
         alert.addButton(withTitle: "OK")
-        // AppKit queues a standard alert behind any sheet already attached to this window.
-        alert.beginSheetModal(for: window, completionHandler: nil)
+        _ = await alert.beginSheetModal(for: window)
     }
 }
 
