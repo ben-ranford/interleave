@@ -6,7 +6,6 @@ struct WorkbenchView: View {
     var openInbox: ((String) -> Void)?
 
     @EnvironmentObject private var host: HostModel
-    @EnvironmentObject private var drafts: WorkbenchDrafts
     @Environment(\.colorScheme) private var scheme
 
     @State private var panel: Panel?
@@ -50,14 +49,6 @@ struct WorkbenchView: View {
         requestEvidenceFiles(in: host.snapshot, conversationID: conversationID, imported: conversation.flag("imported"))
     }
 
-    private var handoffDraft: String {
-        let scope = WorkbenchDrafts.Scope(project: host.snapshot.obj("project").text("id"), conversation: conversationID)
-        let saved = conversation.text("draft")
-        return drafts.restore(scope, saved: FollowUpDraft(
-            text: saved, savedText: saved, revision: conversation.number("draft_rev")
-        )).text
-    }
-
     private var route: JSONObject {
         host.snapshot.rows("engines").first { $0.text("id") == conversation.text("engine") } ?? [:]
     }
@@ -69,7 +60,7 @@ struct WorkbenchView: View {
 
     private var liveBoundary: Bool {
         let latest = runs.last?.text("status") ?? ""
-        return !activeDetailRuns.contains(latest) && latest != "interrupted"
+        return handoffRunBlocker(latest) == nil
     }
 
     var body: some View {
@@ -109,23 +100,18 @@ struct WorkbenchView: View {
             case .receipts:
                 receipts
             case .handoff:
-                HandoffView(
-                    conversationID: conversationID,
-                    source: conversation.text("engine"),
-                    initialText: handoffDraft,
-                    files: files.filter { ["text", "markdown", "html", "diff"].contains($0.text("kind")) }
-                )
+                HandoffView(conversationID: conversationID)
             }
         }
         .alert(item: $runConfirmation) { confirmation in
             Alert(
-                title: Text(confirmation.isStop ? "Stop this run?" : "Reconcile this run?"),
+                title: Text(confirmation.isStop ? "Stop this run?" : "Have you checked how this run ended?"),
                 message: Text(confirmation.isStop
                               ? "Interleave will ask the selected engine to stop."
                               : "Check the outcome with the provider first. Interleave will record your review. It won’t resend the task."),
                 primaryButton: confirmation.isStop
                     ? .destructive(Text("Stop Run")) { sendRunCommand(confirmation) }
-                    : .default(Text("Confirm Reconciliation")) { sendRunCommand(confirmation) },
+                    : .default(Text("Mark as Reviewed")) { sendRunCommand(confirmation) },
                 secondaryButton: .cancel()
             )
         }
@@ -187,11 +173,11 @@ struct WorkbenchView: View {
                     .accessibilityAddTraits(.isHeader)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(compact || !showInspector ? "Show Inspector" : "Hide Inspector", systemImage: "sidebar.right") {
+                Button(compact || !showInspector ? "Show Task Details" : "Hide Task Details", systemImage: "sidebar.right") {
                     if compact { panel = .inspector } else { showInspector.toggle() }
                 }
                 .labelStyle(.iconOnly)
-                .help(compact || !showInspector ? "Show inspector" : "Hide inspector")
+                .help(compact || !showInspector ? "Show task details" : "Hide task details")
             }
             Text([project.text("name"), project.text("host"), engineName(destination, in: host.snapshot)]
                 .filter { !$0.isEmpty }.joined(separator: " · "))
@@ -205,15 +191,14 @@ struct WorkbenchView: View {
                     }.disabled(!host.detailReady)
                 }
                 if reviewableDetailRuns.contains(status) || uncertainQueue {
-                    Button("Reconcile", systemImage: "checkmark.circle") {
+                    Button("Review Outcome…", systemImage: "checkmark.circle") {
                         runConfirmation = RunConfirmation(action: "reconcile", id: identifier)
                     }.disabled(!host.detailReady)
                 }
                 if liveBoundary && !conversation.flag("imported") {
-                    Button("Switch Engine", systemImage: "arrow.left.arrow.right") { panel = .handoff }
-                        .disabled(!host.detailReady || !host.snapshot.rows("engines").contains {
-                            $0.flag("available") && $0.text("id") != conversation.text("engine")
-                        })
+                    Button("Change Engine", systemImage: "arrow.left.arrow.right") { panel = .handoff }
+                        .disabled(!host.detailReady || handoffRoutes(in: host.snapshot,
+                            source: conversation.text("engine"), isDemo: host.isDemoWorkspace).isEmpty)
                 }
             }
         }
@@ -278,7 +263,7 @@ struct WorkbenchView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SectionLabel("Session Inspector")
+                SectionLabel("Task Details")
                 Text(conversation.text("title")).font(.title3.bold())
                 if !selectedRun.isEmpty {
                     StatusPill(nativeStatus(selectedRun.text("status")), tint: nativeStatusColor(selectedRun.text("status")))

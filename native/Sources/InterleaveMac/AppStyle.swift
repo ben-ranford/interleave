@@ -158,10 +158,11 @@ struct HostIndicator: View {
 func nativeStatus(_ raw: String) -> String {
     switch raw {
     case "pending", "awaiting_input": "Needs input"
-    case "uncertain": "Needs reconciliation"
+    case "uncertain": "Needs review"
     case "claimed": "With adapter"
     case "decision_sent": "Decision sent"
     case "done": "Turn done"
+    case "reconciled": "Reviewed"
     case "": "Unknown"
     default: raw.replacingOccurrences(of: "_", with: " ").capitalized
     }

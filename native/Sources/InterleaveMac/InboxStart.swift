@@ -1,61 +1,46 @@
 import SwiftUI
 
-struct StartRunSheet: View {
+func preferredTaskRoute(_ routes: [JSONObject], isDemo: Bool, lastUsed: String = "") -> String {
+    let available = routes.filter {
+        $0.flag("available") && $0.rowID.hasPrefix("fixture-") == isDemo
+    }
+    return available.first { $0.rowID == lastUsed }?.rowID ?? available.first?.rowID ?? ""
+}
+
+struct StartRunForm: View {
     @EnvironmentObject private var host: HostModel
-    @Environment(\.dismiss) private var dismiss
-    let onStart: (String, String?) -> Void
-    @State private var engineID = ""
-    @State private var prompt = ""
-    @State private var review: RunReview?
+    @Binding var prompt: String
+    @Binding var engineID: String
+    let cancel: () -> Void
+    let openSettings: () -> Void
+    let openHerdr: (() -> Void)?
     @State private var errorMessage = ""
     @State private var submitting = false
     @FocusState private var promptFocused: Bool
 
-    private struct RunReview {
-        let engineID: String
-        let engineName: String
-        let account: String
-        let model: String
-        let projectID: String
-        let projectName: String
-        let prompt: String
-
-        var destination: String {
-            [account, model].filter { !$0.isEmpty }.joined(separator: " · ")
-        }
+    private var routes: [JSONObject] {
+        host.snapshot.rows("engines").filter { $0.rowID.hasPrefix("fixture-") == host.isDemoWorkspace }
     }
-
-    private var routes: [JSONObject] { host.snapshot.rows("engines") }
+    private var suggestedEngine: String {
+        preferredTaskRoute(routes, isDemo: host.isDemoWorkspace, lastUsed: host.snapshot.rows("runs").last?.text("engine") ?? "")
+    }
     private var selected: JSONObject? { routes.first { $0.rowID == engineID } }
     private var project: JSONObject { host.snapshot.obj("project") }
-    private var text: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool {
-        host.phase == "online" && !host.busy && !host.pending && !submitting && project.flag("available")
+        host.detailReady && !submitting && project.flag("available") && selected?.flag("available") == true
+            && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let review {
-                reviewForm(review)
-            } else {
-                inputForm
-            }
-            if !errorMessage.isEmpty {
-                Label(errorMessage, systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.red)
-            }
-        }
-        .padding(24)
-        .frame(width: 500)
-        .onAppear {
-            engineID = routes.first(where: { $0.flag("available") })?.rowID ?? ""
-            promptFocused = true
-        }
-    }
-
-    private var inputForm: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ScreenHeading("New run", subtitle: "Choose an engine and enter a task.")
+            ScreenHeading("New task", subtitle: "")
+            LabeledContent("Working folder", value: project.text("name"))
+                .font(.callout)
+            TextField("What do you want to work on?", text: $prompt, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(4...8)
+                .focused($promptFocused)
+                .accessibilityIdentifier("new-run-task")
             Picker("Engine", selection: $engineID) {
                 if engineID.isEmpty { Text("Choose an engine").tag("") }
                 ForEach(routes, id: \.rowID) { route in
@@ -63,93 +48,59 @@ struct StartRunSheet: View {
                         .tag(route.rowID)
                 }
             }
-            if let selected {
-                Text(selected.text("detail"))
+            if let selected, selected.flag("available") {
+                let destination = [selected.text("account"), selected.text("model")].filter { !$0.isEmpty }
+                if !destination.isEmpty {
+                    LabeledContent("Account and model", value: destination.joined(separator: " · "))
+                        .font(.callout)
+                }
+            } else {
+                Text(selected?.text("detail") ?? "Set up a coding tool to start this task.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                Button("Check Tool Setup", action: openSettings)
             }
-            TextField("Task", text: $prompt, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(4...8)
-                .focused($promptFocused)
-                .accessibilityIdentifier("new-run-task")
+            if !errorMessage.isEmpty {
+                Label(errorMessage, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+            }
+            let displayedEngine = selected
+            let displayedProject = project.rowID
             HStack {
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                Button("Back to Board", action: cancel).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Review Destination") {
-                    guard let selected else { return }
-                    errorMessage = ""
-                    review = RunReview(engineID: selected.rowID, engineName: selected.text("name"),
-                                       account: selected.text("account"), model: selected.text("model"),
-                                       projectID: project.rowID, projectName: project.text("name"), prompt: text)
+                Button("Start Task") {
+                    guard canSend, let displayedEngine, project.rowID == displayedProject else { return }
+                    submit(displayedEngine)
                 }
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(selected?.flag("available") != true || text.isEmpty || !canSend)
+                .disabled(!canSend)
             }
+            if let openHerdr {
+                Button("Open Herdr Sessions…", systemImage: "terminal", action: openHerdr)
+                    .buttonStyle(.borderless)
+            }
+        }
+        .onAppear {
+            if engineID.isEmpty { engineID = suggestedEngine }
+            promptFocused = true
+        }
+        .onChange(of: suggestedEngine) {
+            if engineID.isEmpty { engineID = suggestedEngine }
         }
     }
 
-    private func reviewForm(_ review: RunReview) -> some View {
-        let unchanged = routes.contains {
-            $0.rowID == review.engineID && $0.flag("available")
-                && $0.text("account") == review.account && $0.text("model") == review.model
-        } && project.rowID == review.projectID
-        return VStack(alignment: .leading, spacing: 14) {
-            ScreenHeading("Review destination", subtitle: "")
-            LabeledContent("Project", value: review.projectName)
-            LabeledContent("Host", value: "This Mac")
-            LabeledContent("Engine", value: review.engineName)
-            if !review.destination.isEmpty {
-                LabeledContent("Account and model", value: review.destination)
-            }
-            SectionLabel("Task")
-            ScrollView {
-                Text(review.prompt)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            .frame(maxHeight: 130)
-            if !unchanged {
-                Label("The destination changed or is unavailable. Go back to review it.", systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.secondary)
-            }
-            HStack {
-                Button("Back") {
-                    self.review = nil
-                    errorMessage = ""
-                    promptFocused = true
-                }
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Start Run") { submit(review) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canSend || !unchanged)
-            }
-        }
-    }
-
-    private func submit(_ review: RunReview) {
-        guard canSend, project.rowID == review.projectID else { return }
+    private func submit(_ engine: JSONObject) {
         submitting = true
         errorMessage = ""
+        let body: JSONObject = ["engine": engine.rowID, "expected_account": engine.text("account"),
+                                "expected_model": engine.text("model"), "text": prompt]
         Task {
             defer { submitting = false }
             do {
-                let result = try await host.command("start", [
-                    "engine": review.engineID, "expected_account": review.account,
-                    "expected_model": review.model, "text": review.prompt,
-                ])
-                dismiss()
-                onStart(result.text("conversation_id"), result.text("run_id"))
+                _ = try await host.command("start", body)
             } catch {
-                if host.pending {
-                    dismiss()
-                } else {
-                    errorMessage = error.localizedDescription
-                }
+                errorMessage = error.localizedDescription
             }
         }
     }

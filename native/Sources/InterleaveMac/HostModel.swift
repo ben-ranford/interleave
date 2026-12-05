@@ -1,16 +1,48 @@
 import AppKit
+import CryptoKit
 import Foundation
+
+struct NewTaskDelivery: Equatable {
+    let operationID: String
+    let projectID: String
+    let engineID: String
+    let prompt: String
+    let conversationID: String
+    let runID: String
+
+    init?(projectID: String, request: JSONObject, result: JSONObject) {
+        guard request.text("action") == "start", request.text("conversation_id").isEmpty else { return nil }
+        operationID = request.text("op_id")
+        self.projectID = projectID
+        engineID = request.text("engine")
+        prompt = request.text("text")
+        conversationID = result.text("conversation_id")
+        runID = result.text("run_id")
+        guard !operationID.isEmpty, !projectID.isEmpty, !engineID.isEmpty, !prompt.isEmpty,
+              !conversationID.isEmpty, !runID.isEmpty else { return nil }
+    }
+
+    func matchesDraft(projectID: String, engineID: String, prompt: String) -> Bool {
+        self.projectID == projectID && (engineID.isEmpty || self.engineID == engineID) && self.prompt == prompt
+    }
+}
 
 @MainActor
 final class HostModel: ObservableObject {
     @Published private(set) var snapshot: JSONObject = [:]
+    private(set) var snapshotUpdatedAt: Date?
     @Published private(set) var phase = "idle"
     @Published private(set) var errorMessage: String?
     @Published private(set) var busy = false
     @Published private(set) var pending = false
     @Published private(set) var retryAllowed = false
+    @Published private(set) var newTaskDelivery: NewTaskDelivery?
     @Published var hostExecutable: URL? {
         didSet { preferences.set(hostExecutable?.path, forKey: "HostExecutable") }
+    }
+
+    var hasSelectedHostExecutable: Bool {
+        hostExecutable != nil || environment["INTERLEAVE_HOST_EXECUTABLE"] != nil
     }
 
     var resolvedHostExecutable: URL? {
@@ -21,6 +53,10 @@ final class HostModel: ObservableObject {
             let url = URL(fileURLWithPath: configured)
             return configured.hasPrefix("/") && isExecutable(url) ? url : nil
         }
+        return automaticHostExecutable
+    }
+
+    private var automaticHostExecutable: URL? {
         if isHomebrewBundle {
             guard let packagedHost else { return nil }
             let executable = packagedHost.executable.resolvingSymlinksInPath()
@@ -33,7 +69,7 @@ final class HostModel: ObservableObject {
 
     private enum Workspace {
         case demo
-        case project(URL)
+        case project(URL, database: URL?)
     }
 
     private static let reads: Set<String> = ["artifact_read", "handoff_preview", "export", "operation_status", "herdr_attachment"]
@@ -100,14 +136,56 @@ final class HostModel: ObservableObject {
         return false
     }
 
+    private var stateDirectory: URL {
+        let base = environment["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state")
+        return base.appendingPathComponent("interleave", isDirectory: true)
+    }
+
+    var hasFolderHistory: Bool {
+        let folder = stateDirectory.appendingPathComponent("projects", isDirectory: true)
+        let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
+        return files?.contains { $0.hasSuffix(".sqlite3") } == true
+    }
+
+    var projectFolder: URL? {
+        if case .project(let folder, _) = workspace { return folder }
+        return nil
+    }
+
+    private var childEnvironment: [String: String] {
+        var child = environment
+        let standardPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        child["PATH"] = [environment["PATH"], standardPath].compactMap { $0 }.joined(separator: ":")
+        return child
+    }
+
+    func discoverTools(useSelectedHost: Bool = false) async -> [DiscoveredTool]? {
+        guard useSelectedHost || !hasSelectedHostExecutable,
+              let executable = useSelectedHost ? resolvedHostExecutable : automaticHostExecutable else { return nil }
+        let environment = childEnvironment
+        return await Task.detached {
+            ToolDiscoveryProcess.run(executable: executable, environment: environment)
+        }.value
+    }
+
     func startDemo() {
         workspace = .demo
         reconnect()
     }
 
-    func openProject(_ url: URL) {
+    func openProject(_ url: URL, savedProject: (id: UUID, folder: WorkingFolder)? = nil) {
         guard url.isFileURL else { return }
-        workspace = .project(url)
+        let database = savedProject.map { saved in
+            let identity = saved.folder.identity
+            let key = [url.path, String(identity.device), String(identity.inode),
+                       String(identity.created), String(identity.nanoseconds)].joined(separator: "\0")
+            let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+            return stateDirectory.appendingPathComponent("named-projects")
+                .appendingPathComponent(saved.id.uuidString)
+                .appendingPathComponent(digest + ".sqlite3")
+        }
+        workspace = .project(url, database: database)
         reconnect()
     }
 
@@ -152,7 +230,7 @@ final class HostModel: ObservableObject {
             guard current == generation, requestRevision == revision else { return }
             phase = "offline"
             if snapshot.isEmpty {
-                errorMessage = "The local host could not open this workspace. Reconnect to try again."
+                errorMessage = "The local host could not open this folder. Reconnect to try again."
             }
         }
     }
@@ -168,7 +246,11 @@ final class HostModel: ObservableObject {
         if changesState { body["op_id"] = UUID().uuidString.lowercased() }
         let payload = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         if changesState { try storePending(payload) }
-        return try await send(payload, using: client, changesState: changesState)
+        let current = generation
+        let result = try await send(payload, using: client, changesState: changesState)
+        guard current == generation else { throw CancellationError() }
+        publishNewTaskDelivery(for: body, result: result)
+        return result
     }
 
     func checkPending() async {
@@ -183,6 +265,7 @@ final class HostModel: ObservableObject {
             case "committed":
                 guard let result = receipt["result"] as? JSONObject else { throw HostError.invalidResponse }
                 try storePending(nil)
+                publishNewTaskDelivery(for: stored, result: result)
                 errorMessage = result.text("status") == "uncertain" ? result.text("detail") : nil
             case "unknown":
                 retryAllowed = true
@@ -197,14 +280,23 @@ final class HostModel: ObservableObject {
     }
 
     func retryPending() async {
-        guard let pendingBody, let client, retryAllowed, !busy, phase == "online" else { return }
+        guard let pendingBody, let client, retryAllowed, !busy, phase == "online",
+              let stored = try? JSONSerialization.jsonObject(with: pendingBody) as? JSONObject else { return }
         retryAllowed = false
         let current = generation
         do {
-            _ = try await send(pendingBody, using: client, changesState: true)
+            let result = try await send(pendingBody, using: client, changesState: true)
+            guard current == generation else { return }
+            publishNewTaskDelivery(for: stored, result: result)
         } catch {
             guard current == generation else { return }
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func publishNewTaskDelivery(for request: JSONObject, result: JSONObject) {
+        if let delivery = NewTaskDelivery(projectID: snapshot.obj("project").rowID, request: request, result: result) {
+            newTaskDelivery = delivery
         }
     }
 
@@ -222,12 +314,10 @@ final class HostModel: ObservableObject {
         switch workspace {
         case .demo:
             arguments.append("--demo")
-        case .project(let directory):
+        case .project(let directory, let database):
             arguments += ["--project", directory.path]
+            if let database { arguments += ["--db", database.path] }
         }
-        var childEnvironment = environment
-        let standardPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        childEnvironment["PATH"] = [environment["PATH"], standardPath].compactMap { $0 }.joined(separator: ":")
         let owned = HostProcess()
         process = owned
         let current = generation
@@ -263,7 +353,7 @@ final class HostModel: ObservableObject {
                 polls?.cancel()
                 busy = false
                 if phase == "online" || phase == "connecting" || errorMessage == nil {
-                    failLaunch("The local host stopped. Reconnect to reopen the workspace.")
+                    failLaunch("The local host stopped. Reconnect to reopen the folder.")
                 }
             }
         }
@@ -290,7 +380,9 @@ final class HostModel: ObservableObject {
         polls = nil
         startupDeadline?.cancel()
         startupDeadline = nil
+        snapshotUpdatedAt = nil
         snapshot = [:]
+        newTaskDelivery = nil
         errorMessage = nil
         busy = false
         refreshing = false
@@ -336,6 +428,7 @@ final class HostModel: ObservableObject {
             throw HostError.invalidResponse
         }
         guard value.number("cursor") >= snapshot.number("cursor") else { return }
+        snapshotUpdatedAt = .now
         snapshot = value
         phase = "online"
         if currentProject.isEmpty {
@@ -365,7 +458,7 @@ final class HostModel: ObservableObject {
             return
         } catch {
             recoveryUnavailable = true
-            errorMessage = "Interleave could not read this workspace’s saved delivery record."
+            errorMessage = "Interleave could not read the saved status of your last action."
         }
     }
 
@@ -387,7 +480,7 @@ final class HostModel: ObservableObject {
             }
             retryAllowed = false
         } catch {
-            throw HostError.unavailable("Interleave could not save this workspace’s delivery record.")
+            throw HostError.unavailable("Interleave could not save the status of your last action.")
         }
     }
 

@@ -5,18 +5,15 @@ import SwiftUI
 struct InterleaveApp: App {
     @StateObject private var host = HostModel()
     @StateObject private var workbenchDrafts = WorkbenchDrafts()
-    @State private var destination: Destination = .inbox
+    @State private var destination: Destination = .board
     @State private var selection: SessionSelection?
     @State private var inboxSelection: String?
-    @State private var showingGettingStarted = GettingStartedStep.opensOnLaunch(
-        hasFinished: UserDefaults.standard.bool(forKey: GettingStartedStep.finishedKey),
-        arguments: ProcessInfo.processInfo.arguments
-    )
+    @State private var showingFirstTask = false
 
     var body: some Scene {
         Window("Interleave", id: "workbench") {
             AppShell(destination: $destination, selection: $selection, inboxSelection: $inboxSelection,
-                     showingGettingStarted: $showingGettingStarted, navigate: navigate)
+                     showingFirstTask: $showingFirstTask, navigate: navigate)
                 .environmentObject(host)
                 .environmentObject(workbenchDrafts)
                 .tint(workbenchAccent)
@@ -30,6 +27,14 @@ struct InterleaveApp: App {
         .defaultSize(width: 1280, height: 790)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Task…") {
+                    destination = .board
+                    showingFirstTask = true
+                }
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(!host.detailReady || !host.snapshot.obj("project").flag("available") || showingFirstTask)
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
                     destination = .settings
@@ -38,16 +43,15 @@ struct InterleaveApp: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
             GettingStartedCommands {
-                showingGettingStarted = true
-                destination = .inbox
+                navigate(to: .board)
             }
-            CommandMenu("Workspace") {
+            CommandMenu("Project") {
                 ForEach(Array(Destination.allCases.enumerated()), id: \.element) { index, item in
                     Button(item.title) { navigate(to: item) }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                 }
                 Divider()
-                Button("Refresh Host") { Task { await host.refresh() } }
+                Button("Refresh Board") { Task { await host.refresh() } }
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(host.phase != "online")
             }
@@ -66,9 +70,7 @@ struct InterleaveApp: App {
     }
 
     private func navigate(to target: Destination) {
-        if target == .inbox && !host.snapshot.obj("project").text("id").isEmpty {
-            showingGettingStarted = false
-        }
+        if target != .settings { showingFirstTask = false }
         destination = target
     }
 }
@@ -91,7 +93,13 @@ private struct GettingStartedCommands: Commands {
 enum Destination: String, CaseIterable, Hashable {
     case inbox, board, workbench, data, settings
 
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .workbench: "Conversations"
+        case .data: "Import and Export"
+        default: rawValue.capitalized
+        }
+    }
 
     var icon: String {
         switch self {
@@ -114,16 +122,51 @@ private struct AppShell: View {
     @Binding var destination: Destination
     @Binding var selection: SessionSelection?
     @Binding var inboxSelection: String?
-    @Binding var showingGettingStarted: Bool
+    @Binding var showingFirstTask: Bool
     let navigate: (Destination) -> Void
     @State private var projectCandidate: ProjectCandidate?
-    @State private var startRequested = false
+    @State private var projectError: String?
+    @State private var editor: ProjectEditor?
+    @State private var activeProjectID: UUID?
+    @State private var missingFolderProject: MissingFolder?
+    @AppStorage(WorkingProjects.storageKey) private var workingProjectData = Data()
+
+    private struct MissingFolder: Identifiable {
+        let project: WorkingProject
+        let folder: WorkingFolder
+        var id: UUID { project.id }
+    }
+
+    private struct ProjectEditor: Identifiable {
+        var project: WorkingProject?
+        var id: String { project?.id.uuidString ?? "new" }
+    }
+
+    private var savedProjects: WorkingProjects { WorkingProjects(data: workingProjectData) }
+    private var activeProject: WorkingProject? { savedProjects.projects.first { $0.id == activeProjectID } }
+    @State private var pendingProjectChange: (() -> Void)?
+    @State private var projectOpening: ProjectCandidate?
+    @State private var firstPrompt = ""
+    @State private var folderDrafts: [String: (text: String, engine: String)] = [:]
+    @State private var toolCheck = ToolCheck.checking
+    @State private var toolCheckVersion = 0
+    @State private var showingFirstTaskHerdr = false
+    @AppStorage("RecentProjectFolders") private var recentProjectData = Data()
+    @AppStorage("RecentProjectIdentities") private var recentIdentityData = Data()
+    @State private var taskEngine = ""
     @State private var boardPresentation = BoardPresentation()
     @State private var query = ""
     @State private var columns: NavigationSplitViewVisibility = .automatic
 
     private struct ProjectCandidate: Identifiable {
         let url: URL
+        let identity: ProjectFolderIdentity?
+
+        init(url: URL) {
+            self.url = url
+            self.identity = ProjectFolderIdentity(url)
+        }
+
         var id: URL { url }
     }
 
@@ -131,75 +174,16 @@ private struct AppShell: View {
     private var hasWorkspace: Bool { !project.text("id").isEmpty }
     private var canStart: Bool {
         host.phase == "online" && !host.pending && !host.busy && project.flag("available")
-            && host.snapshot.rows("engines").contains { $0.flag("available") }
     }
     private var conversations: [JSONObject] { Array(host.snapshot.rows("conversations").reversed()) }
     private var searchInput: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var showingGuide: Bool { showingGettingStarted && destination == .inbox }
+    private var recentProjects: [String] {
+        (try? JSONDecoder().decode([String].self, from: recentProjectData)) ?? []
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 5) {
-                    SectionLabel("Workspace")
-                    Text(hasWorkspace ? project.text("name") : "Interleave")
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1)
-                        .help(project.text("name"))
-                    Text(hasWorkspace ? "This Mac · Local project" : "This Mac")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 13)
-                .padding(.bottom, 10)
-
-                List {
-                    ForEach(Destination.allCases, id: \.self) { item in
-                        sidebarLink(item.title, icon: item.icon, selected: item == destination) {
-                            query = ""
-                            navigate(item)
-                        } trailing: {
-                            let count = pendingInboxRequests(host.snapshot).count
-                            if item == .inbox, host.phase == "online", count > 0 {
-                                Text(count, format: .number)
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if !conversations.isEmpty {
-                        Section("Recent") {
-                            ForEach(Array(conversations.prefix(7)), id: \.rowID) { conversation in
-                                sidebarLink(conversation.text("title"), icon: "text.bubble",
-                                            selected: destination == .workbench &&
-                                                selection?.conversationID == conversation.text("id")) {
-                                    showConversation(conversation.text("id"), nil)
-                                } trailing: {
-                                    EmptyView()
-                                }
-                            }
-                        }
-                    }
-                }
-                .listStyle(.sidebar)
-
-                Divider()
-                Menu {
-                    Button("Open Project…", action: chooseProject)
-                    Button("Open Offline Demo", action: openDemo)
-                    if host.phase != "idle" {
-                        Button("Disconnect Host") { host.disconnect() }
-                            .disabled(host.busy)
-                    }
-                } label: {
-                    Label("Switch Workspace", systemImage: "folder")
-                }
-                .menuStyle(.borderlessButton)
-                .disabled(host.busy || host.phase == "connecting")
-                .padding(12)
-            }
-            .navigationSplitViewColumnWidth(min: 183, ideal: 214, max: 260)
+            projectSidebar
         } detail: {
             VStack(spacing: 0) {
                 if let errorMessage = host.errorMessage, !host.pending, host.phase == "online" {
@@ -217,10 +201,8 @@ private struct AppShell: View {
                     Divider()
                 }
                 Group {
-                    if showingGuide {
-                        gettingStartedScreen
-                    } else if hasWorkspace && destination != .settings {
-                        screen.searchable(text: $query, placement: .toolbar, prompt: "Search this workspace")
+                    if hasWorkspace && destination != .settings && !showingFirstTask {
+                        screen.searchable(text: $query, placement: .toolbar, prompt: "Search tasks and requests")
                     } else {
                         screen
                     }
@@ -230,10 +212,9 @@ private struct AppShell: View {
             .background(Color(nsColor: .windowBackgroundColor))
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if destination != .settings && !showingGuide {
-                        Button("New Run…", systemImage: "square.and.pencil") { startRequested = true }
+                    if destination != .board && destination != .settings && hasWorkspace && !showingFirstTask {
+                        Button("New Task…", systemImage: "square.and.pencil", action: newTask)
                             .disabled(!canStart)
-                            .keyboardShortcut("n", modifiers: .command)
                     }
                     if destination != .settings {
                         let indicator = HostIndicator(phase: host.phase)
@@ -246,25 +227,93 @@ private struct AppShell: View {
                     }
                 }
             }
-            .navigationTitle("Interleave")
+            .navigationTitle(activeProject?.name ?? (hasWorkspace ? project.text("name") : "Interleave"))
+        }
+        .sheet(item: $editor) { item in
+            NewProjectView(existing: item.project) { name, folders in
+                saveProject(name: name, folders: folders, existing: item.project)
+            }
+        }
+        .sheet(item: $missingFolderProject) { missing in
+            let item = missing.project
+            VStack(alignment: .leading, spacing: 14) {
+                ScreenHeading("Choose a working folder", subtitle: item.name)
+                Text("“" + missing.folder.name + "” moved or changed. Choose another folder or update the project.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(item.folders.filter(\.isAvailable)) { folder in
+                    Button(recentProjectLabel(folder.path, among: item.folders.map(\.path))) {
+                        missingFolderProject = nil
+                        openNamedProject(item, folder: folder)
+                    }
+                }
+                HStack {
+                    Button("Cancel") { missingFolderProject = nil }
+                        .keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Edit Working Folders…") {
+                        missingFolderProject = nil
+                        editor = ProjectEditor(project: item)
+                    }
+                }
+            }
+            .padding(24)
+            .frame(width: 440)
         }
         .sheet(item: $projectCandidate) { candidate in
-            projectReview(candidate.url)
+            projectReview(candidate)
         }
-        .sheet(isPresented: $startRequested) {
-            StartRunSheet { conversationID, runID in
-                if showingGuide { finishGettingStarted() }
-                showConversation(conversationID, runID)
+        .confirmationDialog("Leave this working folder?", isPresented: Binding(
+            get: { pendingProjectChange != nil },
+            set: { if !$0 { pendingProjectChange = nil } }
+        ), titleVisibility: .visible, presenting: pendingProjectChange) { change in
+            Button("Interrupt Tasks and Leave", role: .destructive) {
+                guard !host.busy, !host.pending else { return }
+                change()
             }
-            .environmentObject(host)
+            Button("Stay in Folder", role: .cancel) {}
+        } message: { _ in
+            Text("Leaving interrupts running tasks in this folder.")
         }
-        .onChange(of: showingGuide) { _, _ in query = "" }
-        .onChange(of: project.text("id")) { _, _ in
-            selection = nil
-            inboxSelection = nil
+        .alert("Project folder unavailable", isPresented: Binding(
+            get: { projectError != nil },
+            set: { if !$0 { projectError = nil } }
+        )) {
+            Button("OK") { projectError = nil }
+        } message: {
+            Text(projectError ?? "")
+        }
+        .onChange(of: hasWorkspace, initial: true) { _, open in
+            columns = open ? .all : .detailOnly
+        }
+        .onChange(of: host.phase) { _, phase in
+            if phase == "online", let projectOpening {
+                rememberProject(projectOpening)
+                self.projectOpening = nil
+                destination = .board
+            }
+        }
+        .onChange(of: project.text("id")) { _, id in
+            if id.isEmpty {
+                resetWorkspaceSelection()
+            } else {
+                let draft = folderDrafts.removeValue(forKey: id)
+                firstPrompt = draft?.text ?? ""
+                taskEngine = draft?.engine ?? ""
+            }
+        }
+        .onChange(of: host.newTaskDelivery) { _, delivery in
+            guard let delivery, delivery.projectID == project.rowID else { return }
+            if delivery.matchesDraft(projectID: project.rowID, engineID: taskEngine, prompt: firstPrompt) {
+                firstPrompt = ""
+            }
+            showingFirstTask = false
+            selection = SessionSelection(conversationID: delivery.conversationID, runID: delivery.runID)
             boardPresentation = BoardPresentation()
+            boardPresentation.selectedID = "run-" + delivery.runID
+            boardPresentation.returnFromLane = .queued
             query = ""
-            startRequested = false
+            destination = .board
         }
     }
 
@@ -272,29 +321,54 @@ private struct AppShell: View {
     private var screen: some View {
         if destination == .settings {
             VStack(alignment: .leading, spacing: 0) {
-                if showingGettingStarted {
-                    Button("Back to Getting Started", systemImage: "chevron.left") {
-                        destination = .inbox
+                if showingFirstTask || !hasWorkspace {
+                    Button(showingFirstTask && hasWorkspace ? "Back to Task" : "Back to Projects", systemImage: "chevron.left") {
+                        destination = .board
                     }
                     .buttonStyle(.borderless)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 10)
                 }
-                MacSettings(chooseProject: chooseProject, openDemo: openDemo)
+                MacSettings(chooseProject: createProject, openDemo: openDemo, closeProject: closeProject)
             }
         } else if !hasWorkspace {
             welcomeScreen
+        } else if showingFirstTask {
+            ScrollView {
+                StartRunForm(
+                    prompt: $firstPrompt,
+                    engineID: $taskEngine,
+                    cancel: { showingFirstTask = false },
+                    openSettings: { destination = .settings },
+                    openHerdr: host.isDemoWorkspace ? nil : { showingFirstTaskHerdr = true }
+                )
+                .padding(24)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .sheet(isPresented: $showingFirstTaskHerdr) {
+                VStack(alignment: .leading, spacing: 14) {
+                    DetailSheetHeader(title: "Herdr sessions", description: "")
+                    ScrollView { HerdrSessionsView() }
+                        .frame(idealHeight: 200, maxHeight: 360)
+                    Button("Done") { showingFirstTaskHerdr = false }
+                        .keyboardShortcut(.cancelAction)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(24)
+                .frame(width: 500)
+            }
         } else if !searchInput.isEmpty {
             searchScreen
         } else {
             switch destination {
             case .inbox:
                 InboxView(selectedID: $inboxSelection, openConversation: showConversation) {
-                    startRequested = true
+                    newTask()
                 }
             case .board:
-                BoardView(presentation: $boardPresentation, openConversation: showConversation, chooseProject: chooseProject) {
-                    startRequested = true
+                BoardView(presentation: $boardPresentation, openConversation: showConversation, chooseProject: createProject) {
+                    newTask()
                 }
             case .workbench:
                 if let current = selection ?? conversations.first.map({
@@ -309,9 +383,9 @@ private struct AppShell: View {
                     ContentUnavailableView {
                         Label("No conversations yet", systemImage: "text.bubble")
                     } description: {
-                        Text("Start a run to open its conversation.")
+                        Text("Start a task to open its conversation.")
                     } actions: {
-                        Button("New Run…") { startRequested = true }
+                        Button("New Task…", action: newTask)
                             .disabled(!canStart)
                     }
                 }
@@ -323,59 +397,37 @@ private struct AppShell: View {
         }
     }
 
-    private var gettingStartedScreen: some View {
-        GettingStartedView(
-            step: GettingStartedStep(phase: host.phase, hasWorkspace: hasWorkspace),
-            isDemo: host.isDemoWorkspace,
-            canStart: canStart,
+    private var welcomeScreen: some View {
+        ProjectStartView(
+            phase: host.phase,
             hostError: host.errorMessage,
+            tools: toolCheck,
+            hasSelectedHost: host.hasSelectedHostExecutable,
+            recentProjects: recentProjects,
+            savedProjects: savedProjects.projects,
+            openSaved: { openNamedProject($0) },
+            newProject: createProject,
+            openRecent: openRecent,
+            findPreviousFolder: findPreviousFolder,
+            hasFolderHistory: host.hasFolderHistory,
             openDemo: openDemo,
-            chooseProject: chooseProject,
+            scan: { Task { await checkTools(useSelectedHost: host.hasSelectedHostExecutable) } },
             reconnect: host.reconnect,
-            openSettings: { destination = .settings },
-            finish: { finishGettingStarted() },
-            startRun: { startRequested = true },
-            openBoard: { finishGettingStarted(at: .board) }
+            openSettings: { destination = .settings }
         )
+        .task(id: host.resolvedHostExecutable) { await checkTools() }
     }
 
-    private var welcomeScreen: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                ScreenHeading("Open a workspace", subtitle: "Conversation history stays on this Mac.")
-                VStack(alignment: .leading, spacing: 10) {
-                    Button(action: openDemo) {
-                        ShellRow(title: "Juniper demo", subtitle: "Try questions and approvals without an account.",
-                                 icon: "sparkles", badge: "Offline", tint: .indigo)
-                    }
-                    .buttonStyle(.plain)
-                    Button(action: chooseProject) {
-                        ShellRow(title: "Open Project…", subtitle: "Choose the folder Interleave can read.",
-                                 icon: "folder", badge: "This Mac", tint: .secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .disabled(host.phase == "connecting")
-                if host.phase == "connecting" {
-                    ProgressView("Starting the local host…")
-                        .controlSize(.small)
-                }
-                if host.phase == "offline" {
-                    if let errorMessage = host.errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    AdaptiveControls {
-                        Button("Try Again") { host.reconnect() }
-                        Button("Open Settings") { destination = .settings }
-                    }
-                }
-            }
-            .padding(26)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func checkTools(useSelectedHost: Bool = false) async {
+        toolCheckVersion += 1
+        let version = toolCheckVersion
+        if host.hasSelectedHostExecutable && !useSelectedHost {
+            toolCheck = .selectedHost
+            return
         }
+        toolCheck = .checking
+        let result = await host.discoverTools(useSelectedHost: useSelectedHost).map(ToolCheck.results) ?? .failed
+        if !Task.isCancelled, version == toolCheckVersion { toolCheck = result }
     }
 
     private var searchScreen: some View {
@@ -385,7 +437,7 @@ private struct AppShell: View {
         }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ScreenHeading("Search results", subtitle: "Conversations and requests in this workspace")
+                ScreenHeading("Search results", subtitle: "Conversations and requests in this folder")
                 if matches.isEmpty && requests.isEmpty {
                     ContentUnavailableView.search(text: searchInput)
                 }
@@ -434,7 +486,7 @@ private struct AppShell: View {
                     if host.pending {
                         Text(host.retryAllowed
                              ? "The host has no receipt. Retrying uses the same operation ID."
-                             : "Check for a receipt before sending anything again.")
+                             : "Check whether your last action went through before you try again.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -487,45 +539,288 @@ private struct AppShell: View {
 
     private func showConversation(_ conversationID: String, _ runID: String?) {
         guard !conversationID.isEmpty else { return }
+        showingFirstTask = false
         selection = SessionSelection(conversationID: conversationID, runID: runID)
         query = ""
         destination = .workbench
     }
 
-    private func finishGettingStarted(at target: Destination = .inbox) {
-        UserDefaults.standard.set(true, forKey: GettingStartedStep.finishedKey)
-        showingGettingStarted = false
+    private func resetWorkspaceSelection() {
+        selection = nil
+        inboxSelection = nil
+        boardPresentation = BoardPresentation()
         query = ""
-        destination = target
+        taskEngine = ""
+    }
+
+    private var projectSidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            projectSwitcher
+                .padding(12)
+            if let activeProject, hasWorkspace {
+                workingFolderMenu(activeProject)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            }
+
+            List {
+                ForEach(hasWorkspace ? [Destination.board, .inbox] : [], id: \.self) { item in
+                    sidebarLink(item.title, icon: item.icon, selected: item == destination) {
+                        query = ""
+                        navigate(item)
+                    } trailing: {
+                        let count = pendingInboxRequests(host.snapshot).count
+                        if item == .inbox, host.phase == "online", count > 0 {
+                            Text(count, format: .number)
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !conversations.isEmpty {
+                    Section("Recent") {
+                        ForEach(Array(conversations.prefix(7)), id: \.rowID) { conversation in
+                            sidebarLink(conversation.text("title"), icon: "text.bubble",
+                                        selected: destination == .workbench &&
+                                            selection?.conversationID == conversation.text("id")) {
+                                showConversation(conversation.text("id"), nil)
+                            } trailing: {
+                                EmptyView()
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+
+            Divider()
+            Menu {
+                Button("Conversations") { query = ""; navigate(.workbench) }
+                Button("Import and Export…") { query = ""; navigate(.data) }
+                Divider()
+                Button("Settings…") { destination = .settings }
+            } label: {
+                Label("More", systemImage: "ellipsis.circle")
+            }
+            .accessibilityLabel("More project tools")
+            .menuStyle(.borderlessButton)
+            .padding(12)
+        }
+        .navigationSplitViewColumnWidth(min: 183, ideal: 214, max: 260)
+    }
+
+    private var projectSwitcher: some View {
+        Menu {
+            Button("New Project…", action: createProject)
+            if let activeProject {
+                Button("Edit Project…") { editor = ProjectEditor(project: activeProject) }
+            }
+            let otherProjects = savedProjects.projects.filter { $0.id != activeProjectID }
+            if !otherProjects.isEmpty {
+                Section("Your projects") {
+                    ForEach(otherProjects) { item in
+                        Button(item.name) { openNamedProject(item) }
+                    }
+                }
+            }
+            let others = recentProjects.filter { $0 != host.projectFolder?.path }
+            if !others.isEmpty {
+                Section("Previously opened folders") {
+                    ForEach(others, id: \.self) { path in
+                        let url = URL(fileURLWithPath: path, isDirectory: true)
+                        Button(recentProjectLabel(path, among: recentProjects)) { openRecent(url) }
+                    }
+                }
+            }
+            Divider()
+            Button("Try Offline Demo", action: openDemo)
+            if host.phase != "idle" {
+                Button("Close Project", action: closeProject)
+            }
+        } label: {
+            Label(activeProject?.name ?? (hasWorkspace ? project.text("name") : "Projects"), systemImage: "folder")
+                .font(.headline)
+                .lineLimit(1)
+        }
+        .accessibilityLabel("Switch project")
+        .help("Switch project")
+        .disabled(host.busy || host.pending || host.phase == "connecting")
+    }
+
+    private func workingFolderMenu(_ item: WorkingProject) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Working folder").font(.caption).foregroundStyle(.secondary)
+            Menu {
+                ForEach(item.folders) { folder in
+                    Button {
+                        openNamedProject(item, folder: folder)
+                    } label: {
+                        let label = recentProjectLabel(folder.path, among: item.folders.map(\.path))
+                        if folder == item.selectedFolder { Label(label, systemImage: "checkmark") }
+                        else { Text(label) }
+                    }
+                }
+                Divider()
+                Button("Edit Working Folders…") { editor = ProjectEditor(project: item) }
+            } label: {
+                Text(item.selectedFolder?.name ?? "Choose Folder").lineLimit(1)
+            }
+            .accessibilityLabel("Working folder")
+            .accessibilityValue(item.selectedFolder?.name ?? "")
+            .help(item.selectedFolder?.path ?? "")
+            .disabled(host.busy || host.pending || host.phase == "connecting")
+        }
+    }
+
+    private func newTask() {
+        query = ""
+        destination = .board
+        showingFirstTask = true
+    }
+
+    private func changeProject(_ change: @escaping () -> Void) {
+        guard !host.busy, !host.pending else { return }
+        let action = {
+            if !project.rowID.isEmpty, !firstPrompt.isEmpty {
+                folderDrafts[project.rowID] = (firstPrompt, taskEngine)
+            }
+            change()
+        }
+        if host.snapshot.rows("runs").contains(where: { activeDetailRuns.contains($0.text("status")) }) {
+            pendingProjectChange = action
+        } else {
+            action()
+        }
+    }
+
+    private func closeProject() {
+        changeProject {
+            host.disconnect()
+            activeProjectID = nil
+            projectOpening = nil
+            destination = .board
+            showingFirstTask = false
+        }
     }
 
     private func openDemo() {
-        query = ""
-        destination = .inbox
+        if host.isDemoWorkspace && host.phase == "online" { navigate(.board); return }
+        changeProject(startDemo)
+    }
+
+    private func startDemo() {
+        activeProjectID = nil
+        resetWorkspaceSelection()
+        projectOpening = nil
+        firstPrompt = ""
+        showingFirstTask = false
+        destination = .board
         host.startDemo()
     }
 
-    private func chooseProject() {
+    private func findPreviousFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Open Project"
-        panel.prompt = "Review Folder"
-        panel.canChooseDirectories = true
+        panel.title = "Open a previously used folder"
+        panel.prompt = "Open Folder"
         panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = false
         panel.begin { result in
             if result == .OK, let url = panel.url {
-                projectCandidate = ProjectCandidate(url: url.standardizedFileURL.resolvingSymlinksInPath())
+                openRecent(url.standardizedFileURL.resolvingSymlinksInPath())
             }
         }
     }
 
-    private func projectReview(_ url: URL) -> some View {
+    private func openRecent(_ url: URL) {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            projectError = "Interleave couldn’t find “" + url.lastPathComponent + "”. Choose its current folder."
+            return
+        }
+        let candidate = ProjectCandidate(url: url)
+        if activeProjectID == nil, host.phase == "online", host.projectFolder?.standardizedFileURL.path == url.standardizedFileURL.path {
+            navigate(.board)
+            return
+        }
+        let trusted = (try? JSONDecoder().decode([String: ProjectFolderIdentity].self, from: recentIdentityData)) ?? [:]
+        if let identity = candidate.identity, trusted[url.path] == identity {
+            changeProject { openProject(candidate) }
+        } else {
+            projectCandidate = ProjectCandidate(url: url.resolvingSymlinksInPath())
+        }
+    }
+
+    private func openProject(_ candidate: ProjectCandidate) {
+        activeProjectID = nil
+        resetWorkspaceSelection()
+        projectOpening = candidate
+        firstPrompt = ""
+        showingFirstTask = false
+        destination = .board
+        host.openProject(candidate.url)
+    }
+
+    private func rememberProject(_ candidate: ProjectCandidate) {
+        let path = candidate.url.path
+        let projects = Array(([path] + recentProjects.filter { $0 != path }).prefix(5))
+        if let data = try? JSONEncoder().encode(projects) { recentProjectData = data }
+        var trusted = (try? JSONDecoder().decode([String: ProjectFolderIdentity].self, from: recentIdentityData)) ?? [:]
+        trusted = trusted.filter { projects.contains($0.key) }
+        trusted[path] = candidate.identity == ProjectFolderIdentity(candidate.url) ? candidate.identity : nil
+        if let data = try? JSONEncoder().encode(trusted) { recentIdentityData = data }
+    }
+
+    private func createProject() {
+        editor = ProjectEditor()
+    }
+
+    private func saveProject(name: String, folders: [WorkingFolder], existing: WorkingProject?) {
+        guard var item = existing ?? WorkingProject(name: name, folders: folders),
+              item.update(name: name, folders: folders) else { return }
+        openNamedProject(item)
+    }
+
+    private func openNamedProject(_ item: WorkingProject, folder: WorkingFolder? = nil) {
+        guard let folder = folder ?? item.selectedFolder else { return }
+        var next = item
+        guard next.selectFolder(folder) else {
+            missingFolderProject = MissingFolder(project: item, folder: folder)
+            return
+        }
+        func saveSelection() {
+            var projects = savedProjects
+            projects.save(next)
+            workingProjectData = projects.data
+        }
+        if activeProjectID == item.id && activeProject?.selectedFolder == folder && host.phase == "online" && host.projectFolder?.path == folder.path {
+            saveSelection()
+            navigate(.board)
+            return
+        }
+        changeProject {
+            guard folder.isAvailable else {
+                projectError = "“" + folder.name + "” moved or changed. Choose it again in Edit Project."
+                return
+            }
+            saveSelection()
+            activeProjectID = next.id
+            projectOpening = nil
+            resetWorkspaceSelection()
+            firstPrompt = ""
+            showingFirstTask = false
+            destination = .board
+            host.openProject(folder.url, savedProject: (next.id, folder))
+        }
+    }
+
+    private func projectReview(_ candidate: ProjectCandidate) -> some View {
         VStack(alignment: .leading, spacing: 15) {
             ScreenHeading("Trust this project folder?", subtitle: "Interleave can read files in this folder. Saving an edit requires your approval.")
-            Text(url.path)
+            Text(candidate.url.path)
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
-            Text("The engine receives the task and any file excerpts you select for a handoff.")
+            Text("You choose which file excerpts to send when you change engines.")
                 .foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -533,12 +828,14 @@ private struct AppShell: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Trust & Open") {
                     projectCandidate = nil
-                    destination = .inbox
-                    query = ""
-                    host.openProject(url)
+                    guard candidate.identity == ProjectFolderIdentity(candidate.url) else {
+                        projectError = "The folder changed while it was open for review. Choose it again."
+                        return
+                    }
+                    changeProject { openProject(candidate) }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(host.busy || host.phase == "connecting")
+                .disabled(host.busy || host.pending || host.phase == "connecting")
             }
         }
         .padding(24)
@@ -566,7 +863,7 @@ private struct AppMenu: View {
             }
             Divider()
             if requests.isEmpty {
-                Text(host.phase == "online" ? "No requests need input." : "Open the workbench to connect a workspace.")
+                Text(host.phase == "online" ? "No requests need input." : "Open a project to see its requests.")
                     .foregroundStyle(.secondary)
             } else {
                 Text("\(requests.count) waiting for input")
@@ -583,7 +880,7 @@ private struct AppMenu: View {
                     .accessibilityIdentifier("menu-request-\(index)")
                 }
             }
-            Button(host.phase == "online" ? "Open Inbox" : "Open Workbench", action: showInbox)
+            Button(host.phase == "online" ? "Open Inbox" : "Open Projects", action: showInbox)
                 .buttonStyle(.borderedProminent)
         }
         .padding(16)

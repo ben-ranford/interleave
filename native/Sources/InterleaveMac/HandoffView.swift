@@ -2,11 +2,11 @@ import SwiftUI
 
 struct HandoffView: View {
     let conversationID: String
-    let source: String
-    let initialText: String
-    let files: [JSONObject]
+    var taskFallback = ""
+    var onStart: ((String) -> Void)?
 
     @EnvironmentObject private var host: HostModel
+    @EnvironmentObject private var drafts: WorkbenchDrafts
     @Environment(\.dismiss) private var dismiss
     @State private var destination = ""
     @State private var text = ""
@@ -19,8 +19,29 @@ struct HandoffView: View {
         let preview: JSONObject
     }
 
+    private var conversation: JSONObject {
+        host.snapshot.rows("conversations").first { $0.rowID == conversationID } ?? [:]
+    }
+
+    private var source: String { conversation.text("engine") }
+
+    private var runBlocker: String? {
+        let latest = host.snapshot.rows("runs").last { $0.text("conversation_id") == conversationID }
+        return handoffRunBlocker(latest?.text("status") ?? "")
+    }
+
+    private var canSwitch: Bool {
+        host.detailReady && host.snapshot.obj("project").flag("available")
+            && !conversation.isEmpty && !conversation.flag("imported") && runBlocker == nil
+    }
+
+    private var files: [JSONObject] {
+        requestEvidenceFiles(in: host.snapshot, conversationID: conversationID, imported: conversation.flag("imported"))
+            .filter { ["text", "markdown", "html", "diff"].contains($0.text("kind")) }
+    }
+
     private var alternatives: [JSONObject] {
-        host.snapshot.rows("engines").filter { $0.text("id") != source && $0.flag("available") }
+        handoffRoutes(in: host.snapshot, source: source, isDemo: host.isDemoWorkspace)
     }
 
     private var route: JSONObject {
@@ -43,26 +64,31 @@ struct HandoffView: View {
         .padding(24)
         .frame(width: 600, height: 460)
         .onAppear {
-            text = initialText
+            let scope = WorkbenchDrafts.Scope(project: host.snapshot.obj("project").rowID, conversation: conversationID)
+            let saved = conversation.text("draft")
+            let draft = drafts.restore(scope, saved: FollowUpDraft(
+                text: saved, savedText: saved, revision: conversation.number("draft_rev")
+            )).text
+            text = draft.isEmpty ? taskFallback : draft
             destination = alternatives.first?.text("id") ?? ""
         }
     }
 
     private var configure: some View {
         VStack(alignment: .leading, spacing: 12) {
-            DetailSheetHeader(title: "Prepare engine handoff", description: project)
+            DetailSheetHeader(title: "Change Engine", description: project)
             LabeledContent("Current engine", value: engineName(source, in: host.snapshot))
-            Picker("Destination", selection: $destination) {
+            Picker("New engine", selection: $destination) {
                 Text("Choose an engine").tag("")
                 ForEach(alternatives, id: \.idForDetail) { engine in
                     Text(engine.detailEngineLabel).tag(engine.text("id"))
                 }
             }
-            Text("Task and context").font(.headline)
+            Text("Task for the new engine").font(.headline)
             TextEditor(text: $text)
                 .frame(height: 75)
                 .border(.quaternary)
-                .accessibilityLabel("Task and context")
+                .accessibilityLabel("Task for the new engine")
             Text("Include file excerpts").font(.headline)
             if files.isEmpty {
                 Text("No supported project files.").foregroundStyle(.secondary)
@@ -79,13 +105,14 @@ struct HandoffView: View {
                     .disabled(!paths.contains(path) && paths.count >= 10)
                 }
             }
+            if let runBlocker { DetailError(message: runBlocker) }
             if !failure.isEmpty { DetailError(message: failure) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Review Handoff") { prepare() }
+                Button("Review Engine Change") { prepare() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!host.detailReady || route.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSwitch || route.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
     }
@@ -95,14 +122,15 @@ struct HandoffView: View {
         let label = engineName(destination, in: host.snapshot)
         let reviewedRoute = [label, item.preview.text("account"), item.preview.text("model")]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        let changed = route.text("id") != destination
+        let changed = source != item.preview.text("source_engine")
+            || route.text("id") != destination
             || route.text("account") != item.preview.text("account")
             || route.text("model") != item.preview.text("model")
         return VStack(alignment: .leading, spacing: 12) {
-            DetailSheetHeader(title: "Review handoff", description: project)
+            DetailSheetHeader(title: "Review Engine Change", description: project)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    LabeledContent("Destination") {
+                    LabeledContent("Send to") {
                         Text(reviewedRoute).fixedSize(horizontal: false, vertical: true)
                     }
                     Text(item.preview.text("text"))
@@ -114,7 +142,7 @@ struct HandoffView: View {
                         .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 6))
                     if let excluded = item.preview["exclusions"] as? [String], !excluded.isEmpty {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("Excluded from handoff").font(.headline)
+                            Text("Excluded from this run").font(.headline)
                             ForEach(excluded, id: \.self) { value in
                                 Label(value, systemImage: "minus").font(.callout).foregroundStyle(.secondary)
                             }
@@ -122,7 +150,8 @@ struct HandoffView: View {
                     }
                 }
             }
-            if changed { DetailError(message: "The destination changed. Go back to review the handoff again.") }
+            if changed { DetailError(message: "The engine, account, or model changed. Go back to review it again.") }
+            if let runBlocker { DetailError(message: runBlocker) }
             if !failure.isEmpty { DetailError(message: failure) }
             HStack {
                 Button("Back") {
@@ -133,7 +162,7 @@ struct HandoffView: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Start Run") { commit(item) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!host.detailReady || changed)
+                    .disabled(!canSwitch || changed)
             }
         }
     }
@@ -161,11 +190,34 @@ struct HandoffView: View {
         failure = ""
         Task {
             do {
-                _ = try await host.command("handoff_commit", fields)
+                let result = try await host.command("handoff_commit", fields)
+                onStart?(result.text("run_id"))
                 dismiss()
             } catch {
                 failure = error.localizedDescription
             }
         }
     }
+}
+
+func handoffRunBlocker(_ latestStatus: String) -> String? {
+    if activeDetailRuns.contains(latestStatus) { return "You can change engines when the current run ends." }
+    if latestStatus == "interrupted" { return "Review the interrupted run before changing engines." }
+    return nil
+}
+
+func handoffRoutes(in snapshot: JSONObject, source: String, isDemo: Bool) -> [JSONObject] {
+    snapshot.rows("engines").filter { engine in
+        engine.rowID != source && engine.flag("available") && engine.rowID.hasPrefix("fixture-") == isDemo
+    }
+}
+
+func originalTask(in snapshot: JSONObject, conversationID: String) -> String {
+    guard !conversationID.isEmpty,
+          let firstRun = snapshot.rows("runs").first(where: { $0.text("conversation_id") == conversationID })
+    else { return "" }
+    // Subsequent turns may include prior handoff excerpts in their submitted text.
+    return snapshot.rows("events").first {
+        $0.text("run_id") == firstRun.rowID && $0.text("kind") == "user"
+    }?.text("text") ?? ""
 }

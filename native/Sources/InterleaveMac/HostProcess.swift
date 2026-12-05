@@ -43,7 +43,7 @@ final class HostProcess {
             try process.run()
         } catch {
             closePipes()
-            throw HostError.unavailable("Interleave could not start the selected host. Choose an installed Interleave executable in Settings.")
+            throw HostError.unavailable("Couldn’t start the selected Interleave program. Choose another in Settings.")
         }
     }
 

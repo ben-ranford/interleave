@@ -365,7 +365,7 @@ class Workbench:
         route = self._route_option(body)
         expected = body.get("expected_account"), body.get("expected_model", "")
         if expected != (route.get("account") or "", route.get("model") or ""):
-            raise CommandError("The selected engine destination changed. Review it before sending.", 409)
+            raise CommandError("The account or model changed. Review your selection before sending.", 409)
         return route
 
     def _new_conversation(self, title, engine, *, imported=False):
@@ -386,7 +386,7 @@ class Workbench:
         if latest["status"] in ACTIVE_RUNS:
             raise CommandError("This conversation still has an active run.", 409)
         if latest["status"] == "interrupted":
-            raise CommandError("Reconcile the interrupted run before starting another one.", 409)
+            raise CommandError("Review the interrupted run before starting another one.", 409)
         if queue and latest["status"] in ("failed", "cancelled"):
             raise CommandError("Review the previous outcome before sending this follow-up.", 409)
 
@@ -398,7 +398,7 @@ class Workbench:
             if conversation["imported"]:
                 raise CommandError("Imported conversations are read-only.", 409)
             if conversation["engine"] != engine:
-                raise CommandError("Preview the engine handoff before starting a run.", 409)
+                raise CommandError("Review what to send before starting with a different engine.", 409)
             conversation_id = conversation["id"]
             self._ensure_boundary(conversation_id)
             self._consume_draft(body, conversation, prompt)
@@ -686,7 +686,7 @@ class Workbench:
         if row["status"] != "pending" or row["expires"] <= self.clock() or handle is None or handle[0].is_set():
             raise CommandError("This request has changed, expired, or already been resolved.", 409)
         if expected_kind == "approval" and response == "approve" and not row["approvable"]:
-            raise CommandError("This engine policy permits denial only.", 409)
+            raise CommandError("You can only deny this request.", 409)
         if expected_kind == "question" and not row["allow_other"]:
             options = {option["label"] for option in json.loads(row["options"])}
             if response not in options:
@@ -711,7 +711,7 @@ class Workbench:
     def _check_draft_revision(body, conversation):
         expected = body.get("expected_rev")
         if type(expected) is not int or expected != conversation["draft_rev"]:
-            raise CommandError("The draft changed in another workbench. Refresh and try again.", 409)
+            raise CommandError("The draft changed in another window. Refresh and try again.", 409)
 
     def _consume_draft(self, body, conversation, text):
         if "expected_rev" in body:
@@ -737,7 +737,7 @@ class Workbench:
     @staticmethod
     def _ensure_queued(row):
         if row["status"] != "queued":
-            raise CommandError("This follow-up is already dispatched or requires reconciliation.", 409)
+            raise CommandError("This follow-up has already been sent or needs review.", 409)
 
     def _queue_edit(self, body):
         row = self._queue_entry(body)
@@ -789,7 +789,7 @@ class Workbench:
                     body.get("expected_account"), body.get("expected_model", ""))
         exact = (row["text"], route["id"], route.get("account") or "", route.get("model") or "")
         if expected != exact:
-            raise CommandError("The follow-up or its destination changed. Review it before dispatching.", 409)
+            raise CommandError("The follow-up or engine settings changed. Review them before sending.", 409)
         return self._schedule(conversation_id, route["id"], row["text"], row["id"])
 
     def _handoff_data(self, body):
@@ -799,7 +799,7 @@ class Workbench:
         route = self._reviewed_route(body)
         engine = route["id"]
         if engine == conversation["engine"]:
-            raise CommandError("Choose a different engine for the handoff.")
+            raise CommandError("Choose a different engine.")
         self._ensure_boundary(conversation["id"])
         text = required_text(body, "text", limit=24_000)
         selected = [self._read(path, allow_imported=False) for path in selection(body, "paths", limit=10)]
@@ -811,7 +811,7 @@ class Workbench:
                 sections.append(excerpt[:1800])
         prepared = "\n\n".join(sections)
         if len(prepared) > MAX_TEXT:
-            raise CommandError("The selected handoff is too large. Select fewer artifacts.")
+            raise CommandError("The message is too large. Choose fewer file excerpts.")
         preview = {
             "engine": engine, "source_engine": conversation["engine"], "text": prepared,
             "account": route.get("account") or "", "model": route.get("model") or "",
@@ -849,14 +849,14 @@ class Workbench:
         try:
             item = self.project.lstat()
         except OSError as exc:
-            raise CommandError("The selected project directory is unavailable. Reopen it from the host.", 409) from exc
+            raise CommandError("The working folder is unavailable. Reopen it in Interleave.", 409) from exc
         if not stat.S_ISDIR(item.st_mode) or (item.st_dev, item.st_ino) != self.project_identity:
-            raise CommandError("The selected project directory changed. Reopen it from the host.", 409)
+            raise CommandError("The working folder changed. Reopen it in Interleave.", 409)
 
     @staticmethod
     def _artifact_error(error, action):
         if isinstance(error, artifacts.ProjectChangedError):
-            return CommandError("The selected project directory changed. Reopen it from the host.", 409)
+            return CommandError("The working folder changed. Reopen it in Interleave.", 409)
         if isinstance(error, artifacts.ConflictError):
             return CommandError("The file changed. Open its latest revision to compare.", 409)
         if isinstance(error, FileNotFoundError) or isinstance(error.__cause__, FileNotFoundError):
@@ -945,7 +945,7 @@ class Workbench:
             "UPDATE queue SET status = 'reconciled' WHERE run_id = ? AND status = 'uncertain'", (run_id,),
         ).rowcount
         if not changed and run["status"] not in ("interrupted", "failed", "cancelled"):
-            raise CommandError("This run does not require reconciliation.", 409)
+            raise CommandError("This run does not need review.", 409)
         self.db.execute("UPDATE runs SET status = 'reconciled', updated = ? WHERE id = ?",
                         (self.clock(), run_id))
         self._receipt(run_id, "reconciled", "You reviewed the previous outcome.")

@@ -27,20 +27,21 @@ _WRITE_TIME_LIMIT = 4
 _NAME = re.compile(r"[a-z0-9_.-]{1,32}")
 
 
-def default_endpoint():
+def default_endpoint(*, read_config=True):
     if not hasattr(os, "getuid"):
         raise ValueError("Use a local Unix socket to connect to Herdr.")
     override = os.environ.get("HC_SOCKET")
     if override:
         return Path(override)
-    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    try:
-        with (config_home / "herdr-core" / "config.toml").open("rb") as config:
-            configured = tomllib.load(config).get("socket")
-        if isinstance(configured, str):
-            return Path(configured)
-    except (OSError, ValueError, RecursionError):
-        pass
+    if read_config:
+        config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        try:
+            with (config_home / "herdr-core" / "config.toml").open("rb") as config:
+                configured = tomllib.load(config).get("socket")
+            if isinstance(configured, str):
+                return Path(configured)
+        except (OSError, ValueError, RecursionError):
+            pass
     session = os.environ.get("HC_SESSION", "").strip() or "default"
     if session in (".", "..") or not session.isprintable() or set(session) & set('/\\:*?"<>|'):
         raise ValueError("Set a valid Herdr session name or choose its socket.")

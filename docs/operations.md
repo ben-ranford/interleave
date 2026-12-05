@@ -2,7 +2,7 @@
 
 ## Choose an engine
 
-Configure the provider on the machine running Interleave. For CLI profiles, install the program and make sure your shell can find it. In the Mac app, open a project and check **Settings → Coding harnesses** for setup details and readiness.
+Configure the provider on the machine running Interleave. For CLI profiles, install the program and make sure your shell can find it. In the Mac app, open a project and check **Settings → Coding Tools** for setup details and readiness.
 
 If your configuration uses shell environment variables or a custom `PATH`, quit Interleave and start the app directly from that shell.
 
@@ -10,7 +10,7 @@ If your configuration uses shell environment variables or a custom `PATH`, quit 
 /Applications/Interleave.app/Contents/MacOS/InterleaveMac
 ```
 
-Reopen the project, choose **New Run…**, and select the engine. On Mac, **Review Destination** shows the account and model for your task. In the browser, check them next to the **Engine** picker. To change the account, change the provider login or configuration, restart Interleave, and check the destination again.
+Open the project Board and choose **New Task**. The task form shows the selected engine, account, and model before you start. To change the account, change the provider login or configuration, restart Interleave, and check the destination again.
 
 | Engine profile | Host setup | Available operations |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ The host opens one project per process. Use another host process to open another
 
 ## Manage Interleave runs
 
-- On Mac, select a card on **Board**, then choose **Open in Workbench** for a run or **Open Queue** for a follow-up. In the browser, select the card to open the run or follow-up directly. Choose **Stop Run** to stop the current turn.
+- On Mac, select a card on **Board**, then choose **Open Conversation** for a run or **Open Queue** for a follow-up. In the browser, select the card to open the run or follow-up directly. Choose **Stop Run** to stop the current turn.
 - Go to **Inbox** to answer questions and review approvals. If you need to confirm delivery, open **Receipts** from the conversation.
 - Save a draft in the conversation or use **Queue Follow-up** to prepare another turn. Open **Queue** and choose **Review Dispatch** to send a queued task.
 - In a finished conversation, use **Switch Engine** to choose another engine and review the text and excerpts it will receive.
@@ -50,7 +50,7 @@ You can leave an Inbox request pending while you step away. Before leaving, note
 - If it is pending, read the current request, target, and scope before choosing an action.
 - If it was already decided, open its receipt. A delivered receipt records that the adapter wrote the response to the provider connection. Check the provider or the project working copy for the result.
 - If it expired or was withdrawn, check the run. Review any new request separately.
-- If delivery is uncertain, check the receipt and any available provider evidence before taking another action. Reconciliation records your review.
+- If delivery is uncertain, check the receipt and any available provider evidence before taking another action. After checking the outcome, choose **Mark as Reviewed**.
 
 Herdr prompts stay in the attached terminal. To return to one, find the project terminal on the Board and attach again.
 
@@ -71,7 +71,7 @@ The default state directory is `~/.local/state/interleave`. When `XDG_STATE_HOME
 
 Reloading or closing the browser leaves the current host running. To reopen an active host from another tab, use its current launch URL. After stopping a host, run the same command with the same project and database, then open the new launch URL.
 
-A host restart marks in-flight runs **Interrupted**. If the database records a dispatch attempt without a definite outcome, the queue marks it **Uncertain**. Inspect the receipts and verify the prior outcome at the provider if possible. Use **Reconcile** to record that you reviewed it. To try the task again, create or dispatch a follow-up explicitly. Interleave does not replay interrupted requests or transfers.
+A host restart marks in-flight runs **Interrupted**. If the database records a dispatch attempt without a definite outcome, the queue marks it **Needs review**. Inspect the receipts and verify the prior outcome at the provider if possible. Choose **Review Outcome…**, then **Mark as Reviewed**. To try the task again, create or dispatch a follow-up explicitly. Interleave does not replay interrupted requests or transfers.
 
 ## Back up and restore a project database
 

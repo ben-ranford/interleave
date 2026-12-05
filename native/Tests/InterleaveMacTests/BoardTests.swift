@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import InterleaveMac
 
@@ -95,5 +96,80 @@ struct BoardTests {
         #expect(Set(boardActivities(in: .recover, snapshot: snapshot, engine: "previous").map(\.id)) == [
             "queue-linked", "queue-unlinked",
         ])
+    }
+
+    @Test func oldRunsKeepTheirEngineWhileTheConversationUsesTheNewRoute() throws {
+        let snapshot: JSONObject = [
+            "project": ["available": true],
+            "conversations": [["id": "station", "title": "Station sample", "engine": "next"]],
+            "runs": [
+                ["id": "old", "conversation_id": "station", "engine": "original", "status": "succeeded",
+                 "updated": 1_740_000_000],
+                ["id": "new", "conversation_id": "station", "engine": "next", "status": "awaiting_input"],
+            ],
+            "engines": [["id": "original", "available": true], ["id": "next", "available": true]],
+            "queue": [["id": "ready", "conversation_id": "station", "status": "queued", "text": "Check the report"]],
+        ]
+        let old = try #require(boardActivities(in: .finished, snapshot: snapshot).first)
+        #expect(old.engineID == "original")
+        #expect(old.conversationEngineID == "next")
+        #expect(!old.updated.isEmpty)
+        #expect(boardActivities(in: .queued, snapshot: snapshot).first?.engineID == "next")
+        #expect(boardEngineChangeBlocker(old, snapshot: snapshot, phase: "online", isDemo: false) != nil)
+
+        var updated = snapshot
+        var runs = snapshot.rows("runs")
+        runs[1]["status"] = "interrupted"
+        updated["runs"] = runs
+        #expect(boardEngineChangeBlocker(old, snapshot: updated, phase: "online", isDemo: false) != nil)
+        runs[1]["status"] = "succeeded"
+        updated["runs"] = runs
+        #expect(boardEngineChangeBlocker(old, snapshot: updated, phase: "online", isDemo: false) == nil)
+        #expect(boardEngineChangeBlocker(old, snapshot: updated, phase: "offline", isDemo: false) != nil)
+        updated["conversations"] = [["id": "station", "engine": "next", "imported": true]]
+        #expect(boardEngineChangeBlocker(old, snapshot: updated, phase: "online", isDemo: false) != nil)
+    }
+
+    @Test func boardStatusTracksTheHostAndIgnoresTheAgeOfHistoricalRuns() {
+        let now = Date(timeIntervalSince1970: 1_740_000_000)
+        let recent = now.addingTimeInterval(-1)
+        #expect(BoardUpdateStatus(phase: "online", updated: recent, now: now) == .live)
+        #expect(BoardUpdateStatus(phase: "online", updated: now.addingTimeInterval(-6), now: now) == .delayed)
+        #expect(BoardUpdateStatus(phase: "offline", updated: recent, now: now) == .lastKnown)
+    }
+
+    @Test func fixtureEnginesAreOnlyAvailableForDemoHandoffs() throws {
+        var snapshot: JSONObject = [
+            "project": ["available": true],
+            "conversations": [["id": "station", "engine": "codex"]],
+            "runs": [["id": "one", "conversation_id": "station", "engine": "codex", "status": "succeeded"]],
+            "engines": [
+                ["id": "codex", "available": true],
+                ["id": "claude", "available": false],
+                ["id": "fixture-question", "available": true],
+                ["id": "fixture-approval", "available": true],
+            ],
+        ]
+        let real = try #require(boardActivities(in: .finished, snapshot: snapshot).first)
+        #expect(boardEngineChangeBlocker(real, snapshot: snapshot, phase: "online", isDemo: false) != nil)
+        snapshot["conversations"] = [["id": "station", "engine": "fixture-question"]]
+        let demo = try #require(boardActivities(in: .finished, snapshot: snapshot).first)
+        #expect(boardEngineChangeBlocker(demo, snapshot: snapshot, phase: "online", isDemo: true) == nil)
+        #expect(handoffRoutes(in: snapshot, source: "fixture-question", isDemo: true).map(\.rowID) == ["fixture-approval"])
+    }
+
+    @Test func boardHandoffPrefillsOnlyTheOriginalUserTask() {
+        let snapshot: JSONObject = [
+            "runs": [
+                ["id": "first", "conversation_id": "one"], ["id": "handoff", "conversation_id": "one"]
+            ],
+            "events": [
+                ["run_id": "first", "kind": "user", "text": "Check the station label."],
+                ["run_id": "first", "kind": "message", "text": "Engine output"],
+                ["run_id": "handoff", "kind": "user", "text": "Previously shared file excerpt"],
+            ],
+        ]
+        #expect(originalTask(in: snapshot, conversationID: "one") == "Check the station label.")
+        #expect(originalTask(in: snapshot, conversationID: "missing").isEmpty)
     }
 }

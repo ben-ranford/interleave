@@ -194,7 +194,7 @@ struct QueueView: View {
         VStack(alignment: .leading, spacing: 14) {
             DetailSheetHeader(title: "Follow-up Queue", description: conversation.text("title"))
             if paused || uncertain {
-                Label("Finish or reconcile the current run before sending a follow-up.", systemImage: "pause.circle")
+                Label("Wait for this run to finish, or review its outcome if it was interrupted.", systemImage: "pause.circle")
                     .font(.callout)
             } else if !queued.isEmpty, !engine.flag("available") {
                 Text("The assigned engine is unavailable.").foregroundStyle(.secondary)
@@ -355,7 +355,7 @@ private struct QueueReviewSheet: View {
             } else {
                 DetailReviewText(text: review.row.text("text"))
             }
-            if changed { DetailError(message: "The follow-up or its destination changed. Close this window and review it again.") }
+            if changed { DetailError(message: "The follow-up or engine settings changed. Close this window and review it again.") }
             if !failure.isEmpty { DetailError(message: failure) }
             HStack {
                 Spacer()

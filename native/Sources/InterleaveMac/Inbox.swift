@@ -91,8 +91,8 @@ struct InboxView: View {
                             inspector(selected, compact: false)
                         } else {
                             VStack(alignment: .leading, spacing: 12) {
-                                SectionLabel("Request inspector")
-                                Text("Select a request to review its scope and destination.")
+                                SectionLabel("Request details")
+                                Text("Select a request to see its details.")
                                     .foregroundStyle(.secondary)
                             }
                             .padding(19)
@@ -140,7 +140,7 @@ struct InboxView: View {
             }
         } actions: {
             if filter == .waiting {
-                Button("New Run…", action: newRun)
+                Button("New Task…", action: newRun)
                     .disabled(host.phase != "online" || host.pending || host.busy
                               || !host.snapshot.obj("project").flag("available"))
             }
@@ -170,7 +170,7 @@ struct InboxView: View {
         let files = requestEvidenceFiles(in: host.snapshot, conversationID: conversationID, imported: imported)
         let receipts = requestDecisionReceipts(request, in: host.snapshot)
         return VStack(alignment: .leading, spacing: 12) {
-            SectionLabel("Request inspector")
+            SectionLabel("Request details")
             Text(question ? "Question" : "Approval request")
                 .font(.title3.weight(.semibold))
             StatusPill(nativeStatus(state), tint: nativeStatusColor(state))
@@ -181,7 +181,7 @@ struct InboxView: View {
             Divider()
             RequestScope(request: request, showDigest: false)
             if !question, !request.flag("approvable"), state == "pending" {
-                Text("This engine accepts denials only.").foregroundStyle(.secondary)
+                Text("This engine only lets you deny this request.").foregroundStyle(.secondary)
             }
             if state == "pending" {
                 Button(question ? "Reply" : "Review Approval") {
@@ -316,7 +316,7 @@ private struct RequestReviewSheet: View {
     private var staleMessage: String {
         guard let current = review.currentRequest(in: host.snapshot) else { return "This request is unavailable." }
         let state = requestState(current)
-        if state == "pending" { return "This request changed. Open it again to review the update." }
+        if state == "pending" { return "This request changed. Reopen it to see the latest version." }
         return "Current status: " + nativeStatus(state)
     }
 
@@ -340,11 +340,8 @@ private struct RequestReviewSheet: View {
                             .foregroundStyle(.secondary)
                     } else if question {
                         replyInput
-                    } else if request.flag("approvable") {
-                        Text("Approve Once permits the action described here. Deny Request refuses it.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("This engine accepts denials only.").foregroundStyle(.secondary)
+                    } else if !request.flag("approvable") {
+                        Text("This engine only lets you deny this request.").foregroundStyle(.secondary)
                     }
                     if !actionError.isEmpty {
                         Label(actionError, systemImage: "exclamationmark.circle")

@@ -9,7 +9,7 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <a class="skip" href="#main-content">Skip to workbench</a>
+  <a class="skip" href="#main-content">Skip to content</a>
   <header class="masthead">
     <a class="brand" href="/" aria-label="Interleave home">
       <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -29,25 +29,30 @@
       <button id="retry-delivery" class="button primary" type="button" hidden>Retry same action</button>
     </div>
   </section>
-  <main id="main-content" class="application" tabindex="-1">
+  <div class="notification" id="notice" hidden>
+    <p id="notice-message" role="status"></p>
+    <button id="dismiss-notice" type="button" class="button">Dismiss</button>
+  </div>
+  <main id="main-content" class="application board-view" tabindex="-1">
     <section class="overview" aria-labelledby="overview-title">
       <div class="heading">
-        <h1 id="overview-title">Inbox</h1>
-        <button id="new-session" class="button primary" type="button"><span aria-hidden="true">+</span> New run</button>
+        <h1 id="overview-title">Board</h1>
+        <button id="new-session" class="button primary" type="button"><span aria-hidden="true">+</span> New task</button>
       </div>
-      <nav class="views" aria-label="Workspace views">
-        <button id="view-inbox" type="button" aria-pressed="true">Inbox <span id="inbox-count" class="count"></span></button>
-        <button id="view-board" type="button" aria-pressed="false">Board</button>
-        <button id="view-data" type="button" aria-pressed="false">Data</button>
+      <nav class="views" aria-label="Project views">
+        <button id="view-board" type="button" aria-pressed="true">Board</button>
+        <button id="view-inbox" type="button" aria-pressed="false">Inbox <span id="inbox-count" class="count"></span></button>
+        <button id="view-data" type="button" aria-pressed="false">Import and export</button>
       </nav>
+      <p id="board-live-status" class="board-live-status muted" role="status" hidden></p>
       <div id="view-content"></div>
     </section>
 
-    <section class="workbench" aria-labelledby="bench-title">
+    <section id="task-details" class="workbench" aria-labelledby="bench-title" hidden>
       <header class="bench-header" id="bench-header"></header>
       <div class="bench-grid">
         <div class="conversation">
-          <section class="timeline" aria-labelledby="timeline-title">
+          <section id="task-timeline" class="timeline" aria-labelledby="timeline-title">
             <div class="section-heading"><h3 id="timeline-title">Timeline</h3><span id="timeline-meta" class="muted"></span></div>
             <div id="timeline-content" role="region" aria-label="Conversation transcript" tabindex="0"></div>
           </section>
@@ -57,22 +62,17 @@
               <p id="destination" class="destination"></p>
             </div>
             <p id="engine-detail" class="muted"></p>
-            <details>
-              <summary>Connect a harness</summary>
-              <p>For a new run, choose an engine above. The account, model and setup instructions appear below the picker. Use the Board to find the run and the Inbox to answer requests.</p>
-              <p>For an existing Herdr session, open Board, expand Herdr sessions and choose Connect Herdr. Attach to a project terminal to continue working with its harness.</p>
-            </details>
             <label for="prompt" id="prompt-label">Task</label>
-            <textarea id="prompt" rows="4" required placeholder="What should the agent work on?"></textarea>
+            <textarea id="prompt" rows="4" required placeholder="What do you want to work on?"></textarea>
             <div class="compose-actions">
               <span id="draft-state" class="muted" role="status"></span>
               <button id="queue-submit" type="button" class="button" hidden>Queue follow-up</button>
-              <button id="run-submit" class="button primary" type="submit">Start run</button>
+              <button id="run-submit" class="button primary" type="submit">Start task</button>
             </div>
           </form>
         </div>
 
-        <aside class="inspector" aria-label="Conversation inspector">
+        <aside id="task-inspector" class="inspector" aria-label="Task details">
           <nav class="views inspector-views" aria-label="Conversation details">
             <button id="show-files" type="button" aria-pressed="true">Files</button>
             <button id="show-queue" type="button" aria-pressed="false">Queue <span id="queue-count" class="count"></span></button>
@@ -84,10 +84,6 @@
     </section>
   </main>
 
-  <div class="notification" id="notice" hidden>
-    <p id="notice-message" role="status"></p>
-    <button id="dismiss-notice" type="button" class="button">Dismiss</button>
-  </div>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="dialog-inner">
       <div class="section-heading"><h2 id="dialog-title"></h2><button class="button" id="close-dialog" type="button">Close</button></div>

@@ -86,18 +86,40 @@ def _claude_settings():
     return None
 
 
+def _provider_path():
+    if os.name != "posix":
+        return os.environ.get("PATH", os.defpath)
+    inherited = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    home = Path.home()
+    locations = [
+        "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin",
+        str(home / ".local" / "bin"), str(home / "bin"),
+        str(home / ".cargo" / "bin"), str(home / ".bun" / "bin"),
+    ]
+    return os.pathsep.join(dict.fromkeys(path for path in inherited + locations if os.path.isabs(path)))
+
+
+def provider_executable(name):
+    executable = shutil.which(name, path=_provider_path())
+    return executable if executable and Path(executable).is_file() else None
+
+
+def _codex_configured(profile):
+    dedicated = Path(os.environ.get("INTERLEAVE_CODEX_HOME", ""))
+    return profile == "api" or profile == "dedicated" and dedicated.is_absolute() and dedicated.is_dir()
+
+
+def _claude_configured(settings):
+    if os.environ.get("INTERLEAVE_CLAUDE_SETTINGS"):
+        return settings is not None
+    return bool(os.environ.get("ANTHROPIC_API_KEY") or _anthropic_helper())
+
+
 def capabilities():
     profile = _codex_profile()
-    dedicated = os.environ.get("INTERLEAVE_CODEX_HOME", "")
-    codex_available = bool(shutil.which("codex")) and (
-        profile != "dedicated" or (Path(dedicated).is_absolute() and Path(dedicated).is_dir())
-    )
+    codex_available = bool(provider_executable("codex")) and (profile == "cli" or _codex_configured(profile))
     explicit_settings = _claude_settings()
-    if os.environ.get("INTERLEAVE_CLAUDE_SETTINGS"):
-        claude_ready = explicit_settings is not None
-    else:
-        claude_ready = bool(os.environ.get("ANTHROPIC_API_KEY") or _anthropic_helper())
-    claude_available = bool(shutil.which("claude")) and claude_ready
+    claude_available = bool(provider_executable("claude")) and _claude_configured(explicit_settings)
     codex_detail = (
         "Send text through the Codex CLI. Set up a dedicated Codex profile to receive questions."
         if profile == "cli" else
@@ -210,8 +232,8 @@ def _antigravity_capability():
 def _child_env():
     # Providers receive a short allowlist. In particular, inherited extension settings,
     # OpenAI endpoints, API credentials for other engines and proxy variables are excluded.
-    allowed = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR")
-    return {key: os.environ[key] for key in allowed if key in os.environ}
+    allowed = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR")
+    return {"PATH": _provider_path(), **{key: os.environ[key] for key in allowed if key in os.environ}}
 
 
 class _JsonLines:
@@ -778,7 +800,7 @@ def run_engine(engine: str, project: Path, prompt: str, emit, cancel: threading.
         if engine in {"grok", "antigravity"}:
             _text_worker(engine, scratch, prompt, output, cancel)
             return
-        executable = shutil.which(engine)
+        executable = provider_executable(engine)
         if executable is None:
             raise RuntimeError("The provider executable is missing. Install it to continue.")
         if engine == "claude":
