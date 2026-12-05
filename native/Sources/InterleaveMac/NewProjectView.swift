@@ -121,7 +121,7 @@ struct NewProjectView: View {
         panel.allowsMultipleSelection = true
         panel.canCreateDirectories = false
         choosingFolders = true
-        panel.begin { result in
+        let finish: (NSApplication.ModalResponse) -> Void = { result in
             choosingFolders = false
             guard result == .OK else { return }
             folderError = ""
@@ -136,6 +136,11 @@ struct NewProjectView: View {
                     folders.append(folder)
                 }
             }
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window.attachedSheet ?? window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
         }
     }
 

@@ -100,6 +100,35 @@ struct HostTests {
     }
 
     @MainActor
+    @Test func namedProjectsKeepSeparateHistoriesForTheSameWorkingFolder() async throws {
+        let harness = try Harness()
+        defer { harness.remove() }
+        let source = URL(fileURLWithPath: #filePath)
+        let repository = (0..<4).reduce(source) { path, _ in path.deletingLastPathComponent() }
+        let model = try harness.model(command: #"exec /usr/bin/env python3 -m interleave "$@""#,
+                                      extra: ["PYTHONPATH": repository.path])
+        defer { model.shutdownForTermination() }
+        let api = try #require(WorkingFolder(url: try createFixtureDirectory(harness.directory.appendingPathComponent("API"))))
+        let web = try #require(WorkingFolder(url: try createFixtureDirectory(harness.directory.appendingPathComponent("Web"))))
+        let project = UUID()
+
+        func history(_ folder: WorkingFolder, _ id: UUID?) async throws -> String {
+            model.openProject(folder.url, savedProject: id.map { ($0, folder) })
+            try await expectOnline(model)
+            return try #require(model.snapshot.obj("project")["id"] as? String)
+        }
+        let original = try await history(api, project)
+        let otherFolder = try await history(web, project)
+        let otherProject = try await history(api, UUID())
+        let oldHistory = try await history(api, nil)
+        let reopened = try await history(api, project)
+        #expect(Set([original, otherFolder, otherProject, oldHistory]).count == 4)
+        #expect(reopened == original)
+        let files = try FileManager.default.contentsOfDirectory(atPath: api.path)
+        #expect(files.isEmpty)
+    }
+
+    @MainActor
     @Test func testQuitReapsTheProviderForAnActiveOfflineRequest() async throws {
         let harness = try Harness()
         defer { harness.remove() }
