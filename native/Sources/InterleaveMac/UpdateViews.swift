@@ -30,10 +30,19 @@ struct UpdateSettingsSection: View {
             LabeledContent("Installed version", value: updates.currentVersion)
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(statusText)
+                    Text(updates.status.title)
                         .font(.body.weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)
-                    if let date = updates.lastChecked {
+                    if case let .failed(message) = updates.status {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if updates.isChecking {
+                        Text("You can keep working.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if let date = updates.lastChecked {
                         Text("Last checked \(date.formatted(date: .abbreviated, time: .shortened))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -46,15 +55,32 @@ struct UpdateSettingsSection: View {
                 } else if case .available = updates.status {
                     Button("View Update…") { updates.offerAvailableUpdate() }
                 }
-                Button("Check Now") { Task { await updates.check(manual: true) } }
+                Button(checkActionTitle) { Task { await updates.check(manual: true) } }
                     .disabled(updates.isChecking || updates.installing)
                     .accessibilityIdentifier("check-for-updates")
             }
             if let result = updates.installationResult {
-                AdaptiveControls {
-                    Label(result.message, systemImage: result.succeeded ? "checkmark.circle" : "exclamationmark.circle")
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(result.succeeded ? "Update installed" : "Couldn’t install the update",
+                          systemImage: result.succeeded ? "checkmark.circle" : "exclamationmark.circle")
+                        .font(.body.weight(.medium))
+                    Text(result.message)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Dismiss") { updates.dismissInstallationResult() }
+                    AdaptiveControls {
+                        if !result.succeeded {
+                            if let version = StableUpdateVersion(result.version),
+                               let url = URL(string: UpdateRelease.repository + "/releases/tag/v\(version)") {
+                                Link("Release Notes…", destination: url)
+                            }
+                            Button("Try Again") {
+                                updates.dismissInstallationResult()
+                                Task { await updates.check(manual: true) }
+                            }
+                            .disabled(updates.isChecking)
+                        }
+                        Button("Dismiss") { updates.dismissInstallationResult() }
+                    }
                 }
             }
         } header: {
@@ -65,14 +91,9 @@ struct UpdateSettingsSection: View {
         }
     }
 
-    private var statusText: String {
-        switch updates.status {
-        case .ready: "Check for updates"
-        case .checking: "Checking for updates…"
-        case .upToDate: "You’re up to date"
-        case .available(let release): "Interleave \(release.version.description) is available"
-        case .failed(let message): message
-        }
+    private var checkActionTitle: String {
+        if case .failed = updates.status { return "Try Again" }
+        return "Check Now"
     }
 }
 
@@ -81,6 +102,7 @@ struct UpdateOfferView: View {
     @EnvironmentObject private var host: HostModel
     @EnvironmentObject private var drafts: WorkbenchDrafts
     @Environment(\.openURL) private var openURL
+    @State private var otherInterleaveIsRunning = false
     let release: UpdateRelease
     let hasUnsentTask: () -> Bool
     let projectDialogOpen: () -> Bool
@@ -96,10 +118,19 @@ struct UpdateOfferView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if updates.route == .checking || updates.installing {
-                ProgressView(updates.installing ? "Preparing update…" : "Checking installation…")
-                    .controlSize(.small)
+                if updates.installing {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView("Downloading Interleave \(release.version.description)…")
+                            .controlSize(.small)
+                        Text("Keep Interleave open until the download finishes.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    ProgressView("Checking installation…").controlSize(.small)
+                }
             }
-            if let error = (updates.route == .homebrew ? installBlocker() : nil) ?? updates.installError {
+            if let error = (updates.route == .homebrew ? installBlocker(otherInstance: otherInterleaveIsRunning) : nil) ?? updates.installError {
                 Label(error, systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -118,11 +149,16 @@ struct UpdateOfferView: View {
                         .keyboardShortcut(.defaultAction)
                 } else {
                     Button("Update and Relaunch") {
-                        Task { await updates.install(blocker: installBlocker) { NSApplication.shared.terminate(nil) } }
+                        Task {
+                            await updates.install(blocker: { installBlocker(otherInstance: anotherInterleaveIsRunning()) }) {
+                                NSApplication.shared.terminate(nil)
+                            }
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(updates.route != .homebrew || updates.installing || installBlocker() != nil)
+                    .disabled(updates.route != .homebrew || updates.installing ||
+                              installBlocker(otherInstance: otherInterleaveIsRunning) != nil)
                 }
             }
         }
@@ -130,9 +166,24 @@ struct UpdateOfferView: View {
         .frame(width: 424)
         .tint(.accentColor)
         .interactiveDismissDisabled(updates.installing)
+        .onAppear { otherInterleaveIsRunning = anotherInterleaveIsRunning() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in
+            otherInterleaveIsRunning = anotherInterleaveIsRunning()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in
+            otherInterleaveIsRunning = anotherInterleaveIsRunning()
+        }
     }
 
-    private func installBlocker() -> String? {
+    private func anotherInterleaveIsRunning() -> Bool {
+        guard let identifier = Bundle.main.bundleIdentifier else { return false }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains {
+            $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated
+        }
+    }
+
+    private func installBlocker(otherInstance: Bool) -> String? {
+        if otherInstance { return "Quit the other copy of Interleave before updating." }
         if host.pending { return "Check the last action before updating." }
         if host.snapshot.rows("runs").contains(where: { activeDetailRuns.contains($0.text("status")) }) {
             return "Finish the running tasks, then close the project in Settings."

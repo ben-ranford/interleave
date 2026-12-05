@@ -28,7 +28,7 @@ Changing these command links leaves your saved conversations and receipts in pla
 
 Choose **Interleave → Check for Updates…** to check now. Interleave also checks automatically when it opens and about once a day while it is running. You can turn off automatic checks in **Settings → Updates**.
 
-If you installed with Homebrew, choose **Update and Relaunch** to update the app and command-line tools together. Finish any active work, save your drafts and close the project before restarting. Choose **Later** to keep working. If you installed the app from a ZIP, use **Download Update…** and replace the app after you quit Interleave.
+If you installed with Homebrew, choose **Update and Relaunch** to update the app and command-line tools together. Finish any active work, save your drafts and close the project before restarting. Choose **Later** to keep working. If you installed from a ZIP, choose **Open Release Page** and download the Mac ZIP. Quit Interleave before replacing it in Applications.
 
 To upgrade from a version that has no **Check for Updates…** menu item, run:
 

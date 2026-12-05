@@ -9,6 +9,16 @@ final class UpdateModel: ObservableObject {
         case upToDate
         case available(UpdateRelease)
         case failed(String)
+
+        var title: String {
+            switch self {
+            case .ready: "Check for updates"
+            case .checking: "Checking for updates…"
+            case .upToDate: "You’re up to date"
+            case .available(let release): "Interleave \(release.version.description) is available"
+            case .failed: "Couldn’t check for updates"
+            }
+        }
     }
 
     enum InstallationRoute: Equatable {
@@ -96,6 +106,7 @@ final class UpdateModel: ObservableObject {
         }
         let previous = status
         status = .checking
+        if manual { AccessibilityNotification.Announcement(status.title).post() }
         do {
             let data = try await fetch()
             try Task.checkCancellation()
@@ -124,6 +135,7 @@ final class UpdateModel: ObservableObject {
             saveSchedule(interval: retryIntervals[count - 1], failures: count, at: now())
             status = .failed((error as? UpdateCheckError)?.localizedDescription ?? UpdateCheckError.requestFailed.localizedDescription)
         }
+        if manual { AccessibilityNotification.Announcement(status.title).post() }
         scheduleAutomaticCheck()
     }
 
@@ -159,6 +171,10 @@ final class UpdateModel: ObservableObject {
             let update = try await driver.prepare(
                 currentVersion: currentVersion, version: release.version.description, sha256: release.sha256
             )
+            if Task.isCancelled {
+                driver.discard(update)
+                return
+            }
             if let problem = blocker() {
                 driver.discard(update)
                 installError = problem

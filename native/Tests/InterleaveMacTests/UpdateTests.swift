@@ -17,14 +17,16 @@ struct UpdateTests {
     @Test func onlyAStableOfficialReleaseWithOneMatchingArchiveCanBeOffered() throws {
         let current = try #require(StableUpdateVersion("1.6.0"))
         let data = try releaseData("1.6.10")
-        let release = try #require(UpdateRelease.latest(after: current, data: data))
+        let lookup = try UpdateRelease.latest(after: current, data: data)
+        let release = try #require(lookup)
         #expect(release.version.description == "1.6.10")
         #expect(release.sha256 == Self.digest)
         #expect(release.notesURL.absoluteString == UpdateRelease.repository + "/releases/tag/v1.6.10")
         #expect(release.downloadURL.absoluteString == UpdateRelease.repository + "/releases/download/v1.6.10/Interleave-1.6.10-macOS.zip")
 
         let older = try releaseData("1.5.1", archiveCount: 0)
-        #expect(try UpdateRelease.latest(after: current, data: older) == nil)
+        let olderRelease = try UpdateRelease.latest(after: current, data: older)
+        #expect(olderRelease == nil)
         for invalid in [
             try releaseData("1.6.10", draft: true),
             try releaseData("1.6.10", prerelease: true),
