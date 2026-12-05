@@ -81,7 +81,11 @@ function mixedBoardState(snapshot) {
     text: "Demo follow-up " + index, position: 1, status: index < 3 ? "queued" : "uncertain",
     ...(index === 0 ? { run_id: "board-run-0" } : {}),
   }));
-  return { ...snapshot, conversations, runs, queue, requests: [], receipts: [], events: [] };
+  const events = [
+    { id: 1, run_id: "board-run-6", kind: "user", text: "Initial project goal" },
+    { id: 2, run_id: "board-run-7", kind: "user", text: "Later run text with an artifact" },
+  ];
+  return { ...snapshot, conversations, runs, queue, requests: [], receipts: [], events };
 }
 
 async function verifyBoard(browser, url, liveSnapshot) {
@@ -89,17 +93,21 @@ async function verifyBoard(browser, url, liveSnapshot) {
   const compact = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const emptyState = { ...liveSnapshot, conversations: [], runs: [], queue: [], requests: [], receipts: [], events: [] };
   let snapshot = emptyState;
+  let connected = true;
   const commands = [];
   try {
     for (const page of [wide, compact]) {
-      await page.route("**/api/state", (route) => route.fulfill({ json: snapshot }));
+      await page.route("**/api/state", (route) => connected ? route.fulfill({ json: snapshot }) : route.abort());
       await page.route("**/api/command", (route) => {
         commands.push(route.request().postDataJSON());
         return route.abort();
       });
       await page.goto(url);
       await page.getByText("Host online", { exact: true }).waitFor();
-      await page.getByRole("button", { name: "Board", exact: true }).click();
+      assert.equal(await page.getByRole("button", { name: "Board", exact: true }).getAttribute("aria-pressed"), "true");
+      assert.equal(await page.locator("#task-details").isHidden(), true);
+      assert.equal(await page.getByLabel("Board engine").count(), 0);
+      await page.getByText("Live updates", { exact: true }).waitFor();
       const board = page.getByRole("region", { name: "Board columns" });
       assert.deepEqual(await board.locator("h3").allTextContents(), [
         "Running0", "Needs input0", "Queued0", "Review or recover0", "Finished0",
@@ -140,7 +148,7 @@ async function verifyBoard(browser, url, liveSnapshot) {
     assert.equal(await wide.getByLabel("Board engine").inputValue(), "");
     assert.equal(await wideBoard.locator("h3").count(), 5);
 
-    const queued = wideBoard.getByRole("button", { name: /Demo follow-up 0/ });
+    const queued = wideBoard.locator('button[data-focus="board-queue-board-follow-up-0"]');
     await queued.click();
     assert.equal(await wide.evaluate(() => document.activeElement.id), "follow-up-board-follow-up-0");
     assert.equal(await queued.getAttribute("aria-current"), "true");
@@ -153,8 +161,14 @@ async function verifyBoard(browser, url, liveSnapshot) {
 
     assert.equal(await compact.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await narrowBoard.focus();
-    for (let index = 0; index < 50; index++) await compact.keyboard.press("Tab");
     const lastLane = narrowBoard.locator("#board-lane-done");
+    const lastLaneRow = lastLane.locator(".row").first();
+    const lastLaneKey = await lastLaneRow.getAttribute("data-focus");
+    const controlCount = await narrowBoard.locator("button:not(:disabled)").count();
+    for (let index = 0; index < controlCount; index++) {
+      await compact.keyboard.press("Tab");
+      if (await compact.evaluate(() => document.activeElement.dataset.focus) === lastLaneKey) break;
+    }
     assert.equal(await lastLane.evaluate((lane) => lane.contains(document.activeElement)), true);
     assert.equal(await narrowBoard.evaluate((board) => board.scrollLeft > 0), true);
     assert.equal(await narrowBoard.evaluate((board) => {
@@ -174,12 +188,54 @@ async function verifyBoard(browser, url, liveSnapshot) {
     assert.equal(await compact.evaluate(() => document.activeElement.dataset.focus), selected);
     assert.equal(await narrowBoard.locator("#board-lane-active").getByText("Starting", { exact: true }).count(), 4);
     await wideBoard.locator('#board-lane-waiting [data-focus="board-board-run-0"][aria-current="true"]').waitFor();
+    const movingEngine = moving.locator("..").getByRole("button", { name: "Change engine for Demo conversation 0" });
+    assert.equal(await movingEngine.isDisabled(), true);
+    assert.equal(await wideBoard.locator('#board-lane-active .board-card-actions:visible').count(), 0);
+    const eligibleRow = wideBoard.locator('[data-focus="board-board-run-7"]');
+    const eligibleChange = wideBoard.locator('[data-focus="board-board-run-7-change-engine"]');
+    assert.equal(await eligibleChange.isHidden(), true);
+    await eligibleRow.hover();
+    await eligibleChange.waitFor();
+    await wide.mouse.move(0, 0);
+    await eligibleRow.focus();
+    await wide.keyboard.press("Tab");
+    assert.equal(await eligibleChange.evaluate((item) => item === document.activeElement), true);
+    const compactChange = narrowBoard.locator('[data-focus="board-board-run-7-change-engine"]');
+    assert.equal(await compactChange.isHidden(), true);
+    await narrowBoard.locator('[data-focus="board-board-run-7"]').tap();
+    await compact.getByRole("button", { name: "Back to board" }).tap();
+    await compactChange.tap();
+    const compactDialog = compact.getByRole("dialog");
+    await compactDialog.getByLabel("New engine", { exact: true }).selectOption("fixture-approval");
+    assert.equal(await compactDialog.getByLabel("Goal for the new engine").inputValue(), "Initial project goal");
+    await compactDialog.getByLabel("Goal for the new engine").fill("Summarize today's observations.");
+    assert.equal(await compactDialog.getByRole("button", { name: "Continue to review" }).isEnabled(), true);
+    assert.equal(await compact.evaluate(() => {
+      const rect = document.getElementById("dialog").getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth;
+    }), true);
+    await compactDialog.getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await compactChange.evaluate((item) => item === document.activeElement), true);
+    connected = false;
+    await wide.getByText("Updates paused · last known status", { exact: true }).waitFor();
+    assert.equal(await eligibleChange.isDisabled(), true);
+    assert.equal(await eligibleChange.isHidden(), true);
+    assert.equal(await eligibleRow.evaluate((item) => item === document.activeElement), true);
+    connected = true;
+    await wide.getByText("Live updates", { exact: true }).waitFor();
+    await eligibleChange.waitFor();
     assert.deepEqual(commands, []);
     if (process.env.WORKBENCH_SCREENSHOTS) {
+      await wide.getByRole("button", { name: "Board", exact: true }).click();
       await wide.screenshot({ path: join(process.env.WORKBENCH_SCREENSHOTS, "board-wide.png") });
       await compact.evaluate(() => window.scrollTo(0, 0));
       await compact.screenshot({ path: join(process.env.WORKBENCH_SCREENSHOTS, "board-compact.png") });
     }
+    snapshot = { ...emptyState, engines: [...emptyState.engines, { id: "codex", name: "Codex", available: true }] };
+    await wide.getByRole("button", { name: "New task", exact: true }).click();
+    await wide.locator('#engine option[value="codex"]').waitFor({ state: "attached" });
+    assert.equal(await wide.locator("#engine").inputValue(), "codex");
+    assert.equal(await wide.locator('#engine option[value^="fixture-"]').count(), 0);
   } finally {
     await wide.close();
     await compact.close();
@@ -214,7 +270,7 @@ try {
   await desktop.getByText("Host online", { exact: true }).waitFor();
   await verifyBoard(browser, url, await queryState());
   assert.equal(new URL(desktop.url()).hash, "");
-  await desktop.getByRole("link", { name: "Skip to workbench" }).focus();
+  await desktop.getByRole("link", { name: "Skip to content" }).focus();
   await desktop.keyboard.press("Enter");
   await desktop.reload();
   await desktop.getByText("Host online", { exact: true }).waitFor();
@@ -222,16 +278,22 @@ try {
   const prompt = desktop.locator("#prompt");
   const engine = desktop.locator("#engine");
 
-  await engine.selectOption("fixture-question");
+  await desktop.getByRole("button", { name: "New task", exact: true }).click();
+  assert.equal(await engine.inputValue(), "fixture-question");
   await prompt.fill("Review Juniper observations");
   await prompt.press("Tab");
   await desktop.keyboard.press("Enter");
-  await desktop.getByRole("button", { name: /Which label should/ }).waitFor();
+  const firstTaskCard = desktop.locator("#board-lane-waiting .row")
+    .filter({ hasText: "Review Juniper observations" });
+  await firstTaskCard.waitFor();
+  assert.equal(await desktop.locator("#task-details").isHidden(), true);
+  assert.equal(await firstTaskCard.evaluate((item) => item === document.activeElement), true);
 
-  await desktop.getByRole("button", { name: "New run", exact: true }).click();
+  await desktop.getByRole("button", { name: "New task", exact: true }).click();
   await engine.selectOption("fixture-approval");
   await prompt.fill("Inspect the proposed station change");
-  await desktop.getByRole("button", { name: "Start run", exact: true }).click();
+  await desktop.getByRole("button", { name: "Start task", exact: true }).click();
+  await desktop.getByRole("button", { name: /^Inbox/ }).click();
   const approval = desktop.getByRole("button", { name: /Change the station label to Juniper North/ });
   await approval.waitFor();
 
@@ -271,6 +333,7 @@ try {
   const otherClient = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   try {
     await otherClient.goto(url);
+    await otherClient.getByRole("button", { name: /^Inbox/ }).click();
     await otherClient.getByRole("button", { name: /Change the station label to Juniper North/ }).click();
     await otherClient.getByRole("button", { name: "Review approval" }).click();
     await otherClient.getByRole("dialog").getByRole("button", { name: "Deny request" }).click();
@@ -307,7 +370,7 @@ try {
   await files.getByRole("button", { name: "Back to files" }).click();
   await prompt.fill("Summarize the seven observations");
   await desktop.getByRole("button", { name: "Queue follow-up" }).click();
-  await desktop.getByText("Summarize the seven observations", { exact: true }).waitFor();
+  await files.getByText("Summarize the seven observations", { exact: true }).waitFor();
   const queued = (await queryState()).queue.find((item) => item.text === "Summarize the seven observations");
   const priorRuns = (await queryState()).runs.length;
   await files.getByRole("button", { name: "Dispatch", exact: true }).click();
@@ -324,24 +387,49 @@ try {
   await desktop.getByText("Draft saved", { exact: true }).waitFor();
   await desktop.reload();
   await desktop.getByText("Host online", { exact: true }).waitFor();
+  const original = desktop.locator("#board-lane-done .board-card")
+    .filter({ hasText: "Inspect the proposed station change" });
+  await original.locator(".row").click();
   assert.equal(await prompt.inputValue(), "Compare with the second engine");
   await desktop.getByRole("navigation", { name: "Conversation details" }).getByRole("button", { name: /^Queue/ }).click();
-  await desktop.getByText("Summarize the seven observations", { exact: true }).waitFor();
+  await files.getByText("Summarize the seven observations", { exact: true }).waitFor();
 
-  await engine.selectOption("fixture-question");
-  await desktop.getByRole("button", { name: "Preview handoff" }).click();
+  await original.getByRole("button", { name: "Change engine for Inspect the proposed station change" }).click();
+  await modal.getByLabel("New engine", { exact: true }).selectOption("fixture-question");
+  assert.equal(await modal.getByLabel("Goal for the new engine").inputValue(), "Compare with the second engine");
+  await modal.getByRole("button", { name: "Continue to review" }).click();
   await modal.getByLabel("station.json", { exact: true }).check();
   await modal.getByRole("button", { name: "Review transfer" }).click();
   await modal.getByText(/Artifact: station.json \(revision/).waitFor();
   await modal.getByText("Destination · Fixture · Questions · Offline", { exact: true }).waitFor();
-  await modal.getByRole("button", { name: "Start on Fixture · Questions" }).click();
+  assert.equal((await queryState()).runs.length, priorRuns);
+  let releaseHandoff;
+  const handoffGate = new Promise((resolve) => { releaseHandoff = resolve; });
+  const holdHandoff = async (route) => {
+    if (route.request().postDataJSON().action === "handoff_commit") await handoffGate;
+    return route.continue();
+  };
+  await desktop.route("**/api/command", holdHandoff);
+  try {
+    await modal.getByRole("button", { name: "Start on Fixture · Questions" }).click();
+    await desktop.getByText("Updates delayed · last known status", { exact: true }).waitFor();
+  } finally {
+    releaseHandoff();
+  }
+  await desktop.getByText("Live updates", { exact: true }).waitFor();
+  await desktop.unroute("**/api/command", holdHandoff);
   await desktop.getByRole("heading", { name: "Inspect the proposed station change", exact: true }).waitFor();
   await desktop.getByText("2 runs", { exact: true }).waitFor();
+  await original.getByText(/Fixture · Approvals/).waitFor();
+  await original.getByText("Next run · Fixture · Questions", { exact: true }).waitFor();
+  const newRun = desktop.locator("#board-lane-waiting .board-card").filter({ hasText: "Inspect the proposed station change" });
+  await newRun.getByText("Needs input", { exact: true }).waitFor();
+  await newRun.getByText(/Fixture · Questions/).waitFor();
 
   await desktop.getByRole("button", { name: "Board", exact: true }).click();
   await desktop.getByLabel("Board engine").selectOption("fixture-question");
   await desktop.getByLabel("Board status").selectOption("waiting");
-  await desktop.getByRole("button", { name: /Inspect the proposed station change/ }).waitFor();
+  await newRun.locator(".row").click();
 
   await desktop.getByRole("button", { name: "Files", exact: true }).click();
   await desktop.getByRole("button", { name: /station\.json/ }).click();
@@ -427,6 +515,7 @@ try {
   mobile.on("pageerror", (error) => errors.push(error.message));
   await mobile.goto(url);
   await mobile.getByText("Host online", { exact: true }).waitFor();
+  await mobile.getByRole("button", { name: /^Inbox/ }).click();
   await mobile.getByRole("button", { name: /Which label should/ }).click();
   await mobile.getByRole("button", { name: "Reply", exact: true }).click();
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -462,26 +551,28 @@ try {
     }
     return fault ? route.abort("failed") : route.continue();
   });
-  await desktop.getByRole("button", { name: "New run", exact: true }).click();
+  await desktop.getByRole("button", { name: "New task", exact: true }).click();
   await engine.selectOption("fixture-question");
   await prompt.fill("Recover a committed run");
-  await desktop.getByRole("button", { name: "Start run", exact: true }).click();
+  await desktop.getByRole("button", { name: "Start task", exact: true }).click();
   await desktop.getByRole("heading", { name: "Check last action" }).waitFor();
-  assert.equal(await desktop.getByRole("button", { name: "Start run", exact: true }).isDisabled(), true);
+  assert.equal(await desktop.getByRole("button", { name: "Start task", exact: true }).isDisabled(), true);
   await desktop.reload();
   await desktop.getByRole("button", { name: "Check delivery", exact: true }).click();
-  await desktop.getByRole("heading", { name: "Recover a committed run", exact: true }).waitFor();
+  await desktop.locator(".board-card .row").filter({ hasText: "Recover a committed run" }).waitFor();
+  assert.equal(await desktop.locator("#task-details").isHidden(), true);
   assert.equal((await queryState()).conversations.filter((item) => item.title === "Recover a committed run").length, 1);
   assert.equal(intercepted.length, 1);
 
   drop = "before";
-  await desktop.getByRole("button", { name: "New run", exact: true }).click();
+  await desktop.getByRole("button", { name: "New task", exact: true }).click();
   await engine.selectOption("fixture-question");
   await prompt.fill("Retry the exact recovered request");
-  await desktop.getByRole("button", { name: "Start run", exact: true }).click();
+  await desktop.getByRole("button", { name: "Start task", exact: true }).click();
   await desktop.getByRole("button", { name: "Check delivery", exact: true }).click();
   await desktop.getByRole("button", { name: "Retry same action", exact: true }).click();
-  await desktop.getByRole("heading", { name: "Retry the exact recovered request", exact: true }).waitFor();
+  await desktop.locator(".board-card .row").filter({ hasText: "Retry the exact recovered request" }).waitFor();
+  assert.equal(await desktop.locator("#task-details").isHidden(), true);
   assert.equal((await queryState()).conversations.filter((item) => item.title === "Retry the exact recovered request").length, 1);
   assert.equal(intercepted.length, 3);
   assert.deepEqual(intercepted[1], intercepted[2]);

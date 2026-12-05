@@ -1,14 +1,41 @@
 import AppKit
 import Foundation
 
+struct NewTaskDelivery: Equatable {
+    let operationID: String
+    let projectID: String
+    let engineID: String
+    let prompt: String
+    let conversationID: String
+    let runID: String
+
+    init?(projectID: String, request: JSONObject, result: JSONObject) {
+        guard request.text("action") == "start", request.text("conversation_id").isEmpty else { return nil }
+        operationID = request.text("op_id")
+        self.projectID = projectID
+        engineID = request.text("engine")
+        prompt = request.text("text")
+        conversationID = result.text("conversation_id")
+        runID = result.text("run_id")
+        guard !operationID.isEmpty, !projectID.isEmpty, !engineID.isEmpty, !prompt.isEmpty,
+              !conversationID.isEmpty, !runID.isEmpty else { return nil }
+    }
+
+    func matchesDraft(projectID: String, engineID: String, prompt: String) -> Bool {
+        self.projectID == projectID && (engineID.isEmpty || self.engineID == engineID) && self.prompt == prompt
+    }
+}
+
 @MainActor
 final class HostModel: ObservableObject {
     @Published private(set) var snapshot: JSONObject = [:]
+    private(set) var snapshotUpdatedAt: Date?
     @Published private(set) var phase = "idle"
     @Published private(set) var errorMessage: String?
     @Published private(set) var busy = false
     @Published private(set) var pending = false
     @Published private(set) var retryAllowed = false
+    @Published private(set) var newTaskDelivery: NewTaskDelivery?
     @Published var hostExecutable: URL? {
         didSet { preferences.set(hostExecutable?.path, forKey: "HostExecutable") }
     }
@@ -197,7 +224,11 @@ final class HostModel: ObservableObject {
         if changesState { body["op_id"] = UUID().uuidString.lowercased() }
         let payload = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         if changesState { try storePending(payload) }
-        return try await send(payload, using: client, changesState: changesState)
+        let current = generation
+        let result = try await send(payload, using: client, changesState: changesState)
+        guard current == generation else { throw CancellationError() }
+        publishNewTaskDelivery(for: body, result: result)
+        return result
     }
 
     func checkPending() async {
@@ -212,6 +243,7 @@ final class HostModel: ObservableObject {
             case "committed":
                 guard let result = receipt["result"] as? JSONObject else { throw HostError.invalidResponse }
                 try storePending(nil)
+                publishNewTaskDelivery(for: stored, result: result)
                 errorMessage = result.text("status") == "uncertain" ? result.text("detail") : nil
             case "unknown":
                 retryAllowed = true
@@ -226,14 +258,23 @@ final class HostModel: ObservableObject {
     }
 
     func retryPending() async {
-        guard let pendingBody, let client, retryAllowed, !busy, phase == "online" else { return }
+        guard let pendingBody, let client, retryAllowed, !busy, phase == "online",
+              let stored = try? JSONSerialization.jsonObject(with: pendingBody) as? JSONObject else { return }
         retryAllowed = false
         let current = generation
         do {
-            _ = try await send(pendingBody, using: client, changesState: true)
+            let result = try await send(pendingBody, using: client, changesState: true)
+            guard current == generation else { return }
+            publishNewTaskDelivery(for: stored, result: result)
         } catch {
             guard current == generation else { return }
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func publishNewTaskDelivery(for request: JSONObject, result: JSONObject) {
+        if let delivery = NewTaskDelivery(projectID: snapshot.obj("project").rowID, request: request, result: result) {
+            newTaskDelivery = delivery
         }
     }
 
@@ -316,7 +357,9 @@ final class HostModel: ObservableObject {
         polls = nil
         startupDeadline?.cancel()
         startupDeadline = nil
+        snapshotUpdatedAt = nil
         snapshot = [:]
+        newTaskDelivery = nil
         errorMessage = nil
         busy = false
         refreshing = false
@@ -362,6 +405,7 @@ final class HostModel: ObservableObject {
             throw HostError.invalidResponse
         }
         guard value.number("cursor") >= snapshot.number("cursor") else { return }
+        snapshotUpdatedAt = .now
         snapshot = value
         phase = "online"
         if currentProject.isEmpty {

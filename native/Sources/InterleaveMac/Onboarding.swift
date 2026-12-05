@@ -1,3 +1,4 @@
+import Darwin
 import SwiftUI
 
 struct DiscoveredTool: Decodable, Identifiable, Equatable {
@@ -67,10 +68,23 @@ struct ProjectStartView: View {
     let reconnect: () -> Void
     let openSettings: () -> Void
 
+    @State private var toolsExpanded = false
+
+    private var discoverySummary: String {
+        switch tools {
+        case .checking: return "Checking for tools…"
+        case .failed: return "Tool check unavailable"
+        case .selectedHost: return "Check tools on this Mac"
+        case .results(let found):
+            let names = found.filter { $0.status == .configured || $0.status == .detected }.map(\.name)
+            return names.isEmpty ? "No tools configured" : names.formatted(.list(type: .and))
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                ScreenHeading("Start a project", subtitle: "Choose where Interleave can work.")
+                ScreenHeading(recentProjects.isEmpty ? "Start a project" : "Projects", subtitle: "")
                 AdaptiveControls {
                     Button("New Project…", systemImage: "folder.badge.plus", action: newProject)
                         .buttonStyle(.borderedProminent)
@@ -119,47 +133,54 @@ struct ProjectStartView: View {
                     .disabled(phase == "connecting")
                 }
 
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        SectionLabel("Tools on this Mac")
-                        Spacer()
-                        Button(hasSelectedHost ? "Check with Selected Host" : "Check Again", action: scan)
-                            .disabled(tools == .checking)
-                    }
-                    switch tools {
-                    case .checking:
-                        ProgressView("Checking for tools…")
-                            .controlSize(.small)
-                    case .selectedHost:
-                        Text("Check for tools using the Interleave executable selected for this Mac.")
-                            .foregroundStyle(.secondary)
-                    case .failed:
-                        Text("Interleave couldn’t check for tools.")
-                            .foregroundStyle(.secondary)
-                        Button("Check Host Setup", action: openSettings)
-                    case .results(let found):
-                        if !found.contains(where: { $0.id != "herdr" && [.configured, .detected].contains($0.status) }) {
-                            Text("You can set up a coding tool after opening a project.")
-                                .foregroundStyle(.secondary)
+                DisclosureGroup(isExpanded: $toolsExpanded) {
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack {
+                            Spacer()
+                            Button(hasSelectedHost ? "Check with Selected Host" : "Check Again", action: scan)
+                                .disabled(tools == .checking)
                         }
-                        ForEach(found) { tool in
-                            DisclosureGroup {
-                                Text(tool.detail)
-                                    .font(.callout)
+                        switch tools {
+                        case .checking:
+                            ProgressView("Checking for tools…")
+                                .controlSize(.small)
+                        case .selectedHost:
+                            Text("Check for tools using the Interleave executable selected for this Mac.")
+                                .foregroundStyle(.secondary)
+                        case .failed:
+                            Text("Interleave couldn’t check for tools.")
+                                .foregroundStyle(.secondary)
+                            Button("Check Host Setup", action: openSettings)
+                        case .results(let found):
+                            if !found.contains(where: { $0.id != "herdr" && [.configured, .detected].contains($0.status) }) {
+                                Text("You can set up a coding tool after opening a project.")
                                     .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 3)
-                            } label: {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(tool.title)
-                                        .font(.callout.weight(.medium))
+                            }
+                            ForEach(found) { tool in
+                                DisclosureGroup {
+                                    Text(tool.detail)
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
-                                    Spacer(minLength: 0)
-                                    StatusPill(tool.statusLabel, tint: tool.status.tint)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 3)
+                                } label: {
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text(tool.title)
+                                            .font(.callout.weight(.medium))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer(minLength: 0)
+                                        StatusPill(tool.statusLabel, tint: tool.status.tint)
+                                    }
                                 }
                             }
                         }
+                    }
+                    .padding(.top, 5)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Tools on this Mac").font(.callout.weight(.medium))
+                        Text(discoverySummary).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .detailCard(padding: 12)
@@ -179,14 +200,24 @@ func createProjectDirectory(_ selected: URL, fileManager: FileManager = .default
     return selected.standardizedFileURL.resolvingSymlinksInPath()
 }
 
-enum ProjectEntry: Equatable {
-    case firstTask, inbox, conversation(String)
+struct ProjectFolderIdentity: Codable, Equatable {
+    let device: Int32
+    let inode: UInt64
+    let created: Int
+    let nanoseconds: Int
+
+    init?(_ folder: URL) {
+        guard folder.isFileURL, folder.standardizedFileURL.path == folder.resolvingSymlinksInPath().path else { return nil }
+        var info = stat()
+        guard lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        created = info.st_birthtimespec.tv_sec
+        nanoseconds = info.st_birthtimespec.tv_nsec
+    }
 }
 
-func projectEntry(_ snapshot: JSONObject) -> ProjectEntry {
-    if !pendingInboxRequests(snapshot).isEmpty { return .inbox }
-    if let recent = snapshot.rows("conversations").last, !recent.rowID.isEmpty {
-        return .conversation(recent.rowID)
-    }
-    return .firstTask
+func recentProjectLabel(_ path: String, among paths: [String]) -> String {
+    let name = URL(fileURLWithPath: path).lastPathComponent
+    return paths.contains { $0 != path && URL(fileURLWithPath: $0).lastPathComponent == name } ? path : name
 }

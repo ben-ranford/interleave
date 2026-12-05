@@ -37,10 +37,9 @@ Use `interleave --demo --no-browser` to print the browser launch URL. Press Ctrl
 
 ## Start an Interleave run
 
-1. On Mac, choose **New Project…** to create a folder or **Open Existing Folder…** to work in one you already have. For the browser workbench, use `interleave --project /path/to/project`.
-2. The Mac app checks this Mac for Codex, Claude Code, Grok, Google Antigravity, and Herdr. A tool’s setup details show what Interleave found locally. Check a managed tool under **Settings → Coding harnesses** or the browser’s **Engine** picker. [Engine setup](docs/operations.md#choose-an-engine)
-3. Enter your first task when the project opens on Mac. For later tasks, choose **New Run…**. On Mac, use **Review Destination** to check the account and model before you send it. In the browser, choose **New run** and check the account and model next to the **Engine** picker.
-4. Select a card on **Board**. On Mac, choose **Open in Workbench** for a run or **Open Queue** for a follow-up. Answer questions and review approvals in **Inbox**.
+1. Choose **New Project…**, open an existing folder, or pick a recent project. The Mac app checks for tools in the background. For the browser, launch `interleave --project /path/to/project`.
+2. Each project opens on its **Board**. Choose **New Task**, describe the work, and check the engine, account, and model before starting. If a provider needs configuration, see [Engine setup](docs/operations.md#choose-an-engine).
+3. Cards show the engine and run status. Select a card to open its conversation or change engines. **Inbox** holds questions and approvals that need your input.
 
 To pick up a review later, reopen the same project and check **Inbox**. See [Return to a request](docs/operations.md#return-to-a-request) for pending, settled, and expired requests.
 

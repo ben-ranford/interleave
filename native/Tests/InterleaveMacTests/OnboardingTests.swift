@@ -11,15 +11,28 @@ struct OnboardingTests {
         #expect(preferredTaskRoute([fixture, unavailable, configured], isDemo: false) == "codex")
         #expect(preferredTaskRoute([fixture, unavailable, configured], isDemo: true) == "fixture-question")
         #expect(preferredTaskRoute([fixture, unavailable], isDemo: false).isEmpty)
+        let second: JSONObject = ["id": "grok", "available": true]
+        #expect(preferredTaskRoute([configured, second], isDemo: false, lastUsed: "grok") == "grok")
+        #expect(preferredTaskRoute([fixture, unavailable, configured], isDemo: false, lastUsed: "claude") == "codex")
     }
 
     @Test
-    func existingProjectsResumeRequestsBeforeTheLatestConversation() {
-        let conversations: [JSONObject] = [["id": "older"], ["id": "recent"]]
-        let request: JSONObject = ["id": "request", "status": "pending", "expires": Date().timeIntervalSince1970 + 1000]
-        #expect(projectEntry([:]) == .firstTask)
-        #expect(projectEntry(["conversations": conversations]) == .conversation("recent"))
-        #expect(projectEntry(["conversations": conversations, "requests": [request]]) == .inbox)
+    func returningProjectTrustRequiresTheSameFolder() throws {
+        let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        let root = try createProjectDirectory(temp.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try createProjectDirectory(root.appendingPathComponent("App"))
+        let trusted = try #require(ProjectFolderIdentity(folder))
+        #expect(ProjectFolderIdentity(folder) == trusted)
+        let moved = root.appendingPathComponent("Old")
+        try FileManager.default.moveItem(at: folder, to: moved)
+        #expect(ProjectFolderIdentity(folder) == nil)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: moved)
+        #expect(ProjectFolderIdentity(folder) == nil)
+        try FileManager.default.removeItem(at: folder)
+        _ = try createProjectDirectory(folder)
+        #expect(ProjectFolderIdentity(folder) != trusted)
+        #expect(recentProjectLabel("/one/App", among: ["/one/App", "/two/App"]) == "/one/App")
     }
 
     @Test

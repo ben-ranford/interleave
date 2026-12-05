@@ -42,6 +42,7 @@ struct BoardView: View {
     let newRun: () -> Void
     @State private var showingHerdr = false
     @State private var followUp: BoardActivity?
+    @State private var handoff: BoardActivity?
     @FocusState private var focusedCardID: String?
     @State private var restoringCardID: String?
     @State private var visibleCards: [BoardLane: Set<String>] = [:]
@@ -50,7 +51,9 @@ struct BoardView: View {
     private let laneSpacing: CGFloat = 10
 
     private var engines: [String] {
-        let known = host.snapshot.rows("engines").map(\.rowID)
+        let known = host.snapshot.rows("engines")
+            .filter { $0.rowID.hasPrefix("fixture-") == host.isDemoWorkspace }
+            .map(\.rowID)
         let used = host.snapshot.rows("runs").map { $0.text("engine") }
         let planned = host.snapshot.rows("conversations").map { $0.text("engine") }
         return Set(known + used + planned).filter { !$0.isEmpty }.sorted {
@@ -70,14 +73,14 @@ struct BoardView: View {
             let selectedLane = groups.first { $0.1.contains { $0.id == presentation.selectedID } }
             let selected = selectedLane?.1.first { $0.id == presentation.selectedID }
             VStack(alignment: .leading, spacing: 12) {
-                ScreenHeading("Board", subtitle: "")
-                filters(showLaneMenu: minimumLaneWidth * CGFloat(lanes.count) + gaps > availableWidth)
-                if hasFilters && groups.allSatisfy({ $0.1.isEmpty }) {
-                    Button("Clear Filters") {
-                        presentation.engine = ""
-                        presentation.status = nil
-                    }
+                HStack {
+                    ScreenHeading("Board", subtitle: "")
+                    Spacer()
+                    updateStatus
                 }
+                let hasCards = groups.contains { !$0.1.isEmpty }
+                controls(showFilters: hasCards || hasFilters,
+                         showLaneMenu: minimumLaneWidth * CGFloat(lanes.count) + gaps > availableWidth)
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: laneSpacing) {
                         ForEach(groups, id: \.0) { lane, entries in
@@ -112,32 +115,70 @@ struct BoardView: View {
         .sheet(item: $followUp) { entry in
             QueueView(conversationID: entry.conversationID, selectedID: entry.followUpID)
         }
+        .sheet(item: $handoff, onDismiss: {
+            if restoringCardID == nil { restoringCardID = presentation.selectedID }
+        }) { entry in
+            HandoffView(conversationID: entry.conversationID,
+                        taskFallback: originalTask(in: host.snapshot, conversationID: entry.conversationID),
+                        onStart: showHandoffRun)
+        }
     }
 
-    private func filters(showLaneMenu: Bool) -> some View {
-        AdaptiveControls {
-            Picker("Engine", selection: $presentation.engine) {
-                Text("All engines").tag("")
-                ForEach(engines, id: \.self) { id in
-                    Text(engineName(id, in: host.snapshot)).tag(id)
+    private var updateStatus: some View {
+        TimelineView(.periodic(from: .now, by: 2)) { context in
+            let status = BoardUpdateStatus(phase: host.phase, updated: host.snapshotUpdatedAt, now: context.date)
+            StatusPill(status.rawValue, tint: status == .live ? .green : .secondary)
+                .help(host.snapshotUpdatedAt.map { "Last checked " + $0.formatted(date: .abbreviated, time: .standard) }
+                      ?? "Waiting for the host")
+        }
+    }
+
+    private func controls(showFilters: Bool, showLaneMenu: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button("New Task…", action: newRun)
+                .buttonStyle(.borderedProminent)
+                .disabled(!host.detailReady || !host.snapshot.obj("project").flag("available"))
+
+            if showFilters {
+                Menu {
+                    Menu("Engine") {
+                        Picker("Engine", selection: $presentation.engine) {
+                            Text("All engines").tag("")
+                            ForEach(engines, id: \.self) { id in
+                                Text(engineName(id, in: host.snapshot)).tag(id)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    }
+                    Menu("Status") {
+                        Picker("Status", selection: $presentation.status) {
+                            Text("All statuses").tag(Optional<BoardLane>.none)
+                            ForEach(BoardLane.allCases, id: \.self) { lane in
+                                Text(lane.rawValue).tag(Optional(lane))
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    }
+                    if hasFilters {
+                        Divider()
+                        Button("Clear Filters") {
+                            presentation.engine = ""
+                            presentation.status = nil
+                        }
+                    }
+                } label: {
+                    Label("Filters", systemImage: hasFilters
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }
-            }
-            Picker("Status", selection: $presentation.status) {
-                Text("All statuses").tag(Optional<BoardLane>.none)
-                ForEach(BoardLane.allCases, id: \.self) { lane in
-                    Text(lane.rawValue).tag(Optional(lane))
-                }
-            }
-            if showLaneMenu {
-                Menu("Jump to Lane") {
-                    ForEach(BoardLane.allCases, id: \.self) { lane in
-                        Button(lane.rawValue) { presentation.leadingLane = lane }
+                .accessibilityValue(hasFilters ? "Filters applied" : "")
+                if showLaneMenu {
+                    Menu("Jump to Lane") {
+                        ForEach(BoardLane.allCases, id: \.self) { lane in
+                            Button(lane.rawValue) { presentation.leadingLane = lane }
+                        }
                     }
                 }
             }
-            Button("New Run…", action: newRun)
-                .disabled(!host.detailReady || !host.snapshot.obj("project").flag("available")
-                          || !host.snapshot.rows("engines").contains { $0.flag("available") })
         }
     }
 
@@ -230,8 +271,16 @@ struct BoardView: View {
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.title).font(.callout.weight(.semibold)).lineLimit(3)
-                Text(entry.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                Text(nativeStatus(entry.status)).font(.caption.weight(.medium))
+                if !entry.conversationTitle.isEmpty {
+                    Text(entry.conversationTitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                engineDetails(entry)
+                HStack(spacing: 5) {
+                    Circle().fill(nativeStatusColor(entry.status))
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(nativeStatus(entry.status)).font(.caption.weight(.medium))
+                }
             }
             .detailCard(
                 background: isSelected ? workbenchAccent.opacity(0.12) : nil,
@@ -249,6 +298,7 @@ struct BoardView: View {
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("board-" + entry.id)
+        .contextMenu { changeEngineButton(entry) }
         .task(id: restoringCardID == entry.id) {
             guard restoringCardID == entry.id else { return }
             await Task.yield()
@@ -258,32 +308,79 @@ struct BoardView: View {
         }
     }
 
+    private func engineDetails(_ entry: BoardActivity) -> some View {
+        let name = engineName(entry.engineID, in: host.snapshot)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(name)
+                .accessibilityLabel((entry.followUpID == nil ? "Run engine: " : "Engine: ") + name)
+            if !entry.conversationEngineID.isEmpty && entry.engineID != entry.conversationEngineID {
+                Text("Next run: " + engineName(entry.conversationEngineID, in: host.snapshot))
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     private func selectionDetails(_ entry: BoardActivity, in lane: BoardLane) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                SectionLabel(entry.followUpID == nil ? "Selected run" : "Selected follow-up")
-                Text(entry.title).font(.headline).lineLimit(1)
-                Text([entry.subtitle, nativeStatus(entry.status)].filter { !$0.isEmpty }.joined(separator: " · "))
+        let blocker = engineChangeBlocker(entry)
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(entry.title).font(.headline).lineLimit(1)
+            if !entry.conversationTitle.isEmpty {
+                Text(entry.conversationTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            engineDetails(entry)
+            Text([nativeStatus(entry.status), entry.updated].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let blocker {
+                Text(blocker)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button(entry.followUpID == nil ? "Open in Workbench" : "Open Queue") {
-                if entry.followUpID != nil {
-                    followUp = entry
-                } else {
-                    if visibleCards[lane]?.contains(entry.id) != true {
-                        presentation.laneAnchors[lane] = BoardLaneAnchor(cardID: entry.id)
+            AdaptiveControls {
+                Button(entry.followUpID == nil ? "Open in Workbench" : "Open Queue") {
+                    if entry.followUpID != nil {
+                        followUp = entry
+                    } else {
+                        if visibleCards[lane]?.contains(entry.id) != true {
+                            presentation.laneAnchors[lane] = BoardLaneAnchor(cardID: entry.id)
+                        }
+                        presentation.returnFromLane = lane
+                        openConversation(entry.conversationID, entry.runID)
                     }
-                    presentation.returnFromLane = lane
-                    openConversation(entry.conversationID, entry.runID)
                 }
+                changeEngineButton(entry)
             }
-            .buttonStyle(.borderedProminent)
-            .fixedSize(horizontal: true, vertical: false)
         }
         .detailCard(padding: 10)
+    }
+
+    private func engineChangeBlocker(_ entry: BoardActivity) -> String? {
+        boardEngineChangeBlocker(entry, snapshot: host.snapshot, phase: host.phase, isDemo: host.isDemoWorkspace)
+    }
+
+    private func changeEngineButton(_ entry: BoardActivity) -> some View {
+        Button("Change Engine…", systemImage: "arrow.left.arrow.right") {
+            presentation.selectedID = entry.id
+            handoff = entry
+        }
+        .disabled(engineChangeBlocker(entry) != nil || !host.detailReady)
+    }
+
+    private func showHandoffRun(_ runID: String) {
+        guard let run = host.snapshot.rows("runs").first(where: { $0.rowID == runID }),
+              let lane = BoardLane.allCases.first(where: { $0.runStatuses.contains(run.text("status")) })
+        else { return }
+        if let filter = presentation.status, filter != lane { presentation.status = nil }
+        if presentation.engine != run.text("engine") { presentation.engine = "" }
+        let cardID = "run-" + runID
+        presentation.selectedID = cardID
+        presentation.leadingLane = lane
+        presentation.laneAnchors[lane] = BoardLaneAnchor(cardID: cardID)
+        restoringCardID = cardID
     }
 
     private var herdrSessionSheet: some View {
@@ -357,7 +454,10 @@ struct BoardActivity: Identifiable {
     let conversationID: String
     let runID: String?
     let title: String
-    let subtitle: String
+    let conversationTitle: String
+    let engineID: String
+    let conversationEngineID: String
+    let updated: String
     let status: String
     let followUpID: String?
 }
@@ -371,10 +471,10 @@ func boardActivities(in lane: BoardLane, snapshot: JSONObject, engine: String = 
         let route = run.text("engine")
         guard runStatuses.contains(status), engine.isEmpty || route == engine else { return nil }
         let conversation = conversations.first { $0.rowID == run.text("conversation_id") } ?? [:]
-        let subtitle = [engineName(route, in: snapshot), displayHostTime(run["created"])]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
         return BoardActivity(id: "run-" + run.rowID, conversationID: run.text("conversation_id"),
-                             runID: run.rowID, title: conversation.text("title"), subtitle: subtitle,
+                             runID: run.rowID, title: conversation.text("title"), conversationTitle: "", engineID: route,
+                             conversationEngineID: conversation.text("engine"),
+                             updated: displayHostTime(run["updated"] ?? run["created"]),
                              status: status, followUpID: nil)
     }
 
@@ -388,15 +488,42 @@ func boardActivities(in lane: BoardLane, snapshot: JSONObject, engine: String = 
             }
             let route = linkedRun?.text("engine") ?? conversation.text("engine")
             guard engine.isEmpty || route == engine else { return nil }
-            let subtitle = [conversation.text("title"), engineName(route, in: snapshot)]
-                .filter { !$0.isEmpty }.joined(separator: " · ")
             return BoardActivity(id: "queue-" + followUp.rowID, conversationID: conversationID,
-                                 runID: linkedRun?.rowID, title: followUp.text("text"), subtitle: subtitle,
+                                 runID: linkedRun?.rowID, title: followUp.text("text"),
+                                 conversationTitle: conversation.text("title"), engineID: route,
+                                 conversationEngineID: conversation.text("engine"), updated: "",
                                  status: followUpStatus, followUpID: followUp.rowID)
         }
         entries.append(contentsOf: followUps)
     }
     return entries
+}
+
+func boardEngineChangeBlocker(_ entry: BoardActivity, snapshot: JSONObject, phase: String, isDemo: Bool) -> String? {
+    guard phase == "online" else { return "Reconnect to change engines." }
+    guard snapshot.obj("project").flag("available") else { return "Reopen the project to change engines." }
+    let conversation = snapshot.rows("conversations").first { $0.rowID == entry.conversationID } ?? [:]
+    guard !conversation.isEmpty else { return "The conversation is unavailable." }
+    guard !conversation.flag("imported") else { return "Imported conversations are read-only." }
+    let latest = snapshot.rows("runs").last { $0.text("conversation_id") == entry.conversationID }
+    if let blocker = handoffRunBlocker(latest?.text("status") ?? "") { return blocker }
+    let alternatives = handoffRoutes(in: snapshot, source: conversation.text("engine"), isDemo: isDemo)
+    guard !alternatives.isEmpty else { return "Set up another engine to switch." }
+    return nil
+}
+
+enum BoardUpdateStatus: String {
+    case live = "Live"
+    case delayed = "Updates delayed"
+    case lastKnown = "Last known status"
+
+    init(phase: String, updated: Date?, now: Date) {
+        guard phase == "online" else {
+            self = .lastKnown
+            return
+        }
+        self = updated.map { now.timeIntervalSince($0) < 5 } == true ? .live : .delayed
+    }
 }
 
 struct HerdrCard: View {

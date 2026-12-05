@@ -5,6 +5,7 @@ struct MacSettings: View {
     @EnvironmentObject private var host: HostModel
     let chooseProject: () -> Void
     let openDemo: () -> Void
+    let closeProject: () -> Void
     @State private var hostCandidate: HostCandidate?
 
     private struct HostCandidate: Identifiable {
@@ -67,7 +68,7 @@ struct MacSettings: View {
                         }
                     }
                 }
-                .disabled(host.busy || host.phase == "connecting")
+                .disabled(host.busy || host.pending || host.phase == "connecting")
                 if connected {
                     Text("Host changes apply the next time you open a workspace.")
                         .font(.callout)
@@ -80,10 +81,10 @@ struct MacSettings: View {
                     Button("Open Project…", action: chooseProject)
                     Button("Open Offline Demo", action: openDemo)
                     if projectOpen || connected {
-                        Button("Disconnect") { host.disconnect() }
+                        Button("Close Project", action: closeProject)
                     }
                 }
-                .disabled(host.busy || host.phase == "connecting")
+                .disabled(host.busy || host.pending || host.phase == "connecting")
             }
         }
         .formStyle(.grouped)

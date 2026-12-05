@@ -63,12 +63,14 @@ struct HostTests {
         #expect(!artifact.isEmpty)
 
         for engine in engines {
-            _ = try await model.command("start", [
+            let started = try await model.command("start", [
                 "engine": engine.text("id"),
                 "expected_account": engine.text("account"),
                 "expected_model": engine.text("model"),
                 "text": "Review the native fixture.",
             ])
+            #expect(model.newTaskDelivery?.runID == started.text("run_id"))
+            #expect(model.newTaskDelivery?.conversationID == started.text("conversation_id"))
         }
         try await eventually {
             model.snapshot.rows("requests").filter { $0.text("status") == "pending" }.count == 2
@@ -166,10 +168,20 @@ struct HostTests {
         try await expectOnline(model)
         #expect(model.pending)
         #expect(!model.retryAllowed)
+        #expect(model.newTaskDelivery == nil)
         await model.checkPending()
         #expect(!model.pending)
+        let delivery = try #require(model.newTaskDelivery)
+        #expect(delivery.runID == "started-run")
+        #expect(delivery.conversationID == "started-conversation")
+        #expect(delivery.projectID == model.snapshot.obj("project").rowID)
+        #expect(delivery.matchesDraft(projectID: delivery.projectID, engineID: "fixture-question", prompt: "Synthetic request"))
+        #expect(!delivery.matchesDraft(projectID: delivery.projectID, engineID: "fixture-question", prompt: " Synthetic request"))
+        #expect(!delivery.matchesDraft(projectID: delivery.projectID, engineID: "fixture-approval", prompt: "Synthetic request"))
+        #expect(!delivery.matchesDraft(projectID: "other", engineID: "fixture-question", prompt: "Synthetic request"))
         let attempts = try harness.commandAttempts()
         #expect(attempts.count == 1)
+        #expect(attempts.first?.contains(delivery.operationID) == true)
     }
 
     @MainActor
@@ -186,11 +198,26 @@ struct HostTests {
         await model.checkPending()
         #expect(model.retryAllowed)
         #expect(try harness.commandAttempts().count == 1)
+        #expect(model.newTaskDelivery == nil)
         await model.retryPending()
         #expect(!model.pending)
+        let delivery = try #require(model.newTaskDelivery)
+        #expect(delivery.runID == "started-run")
         let attempts = try harness.commandAttempts()
         #expect(attempts.count == 2)
         #expect(attempts.first == attempts.last)
+        #expect(attempts.first?.contains(delivery.operationID) == true)
+    }
+
+    @Test func newTaskRecoveryIgnoresFollowUpsAndOtherCommands() {
+        let fields: JSONObject = ["op_id": "op", "engine": "codex", "text": "Check output"]
+        let result: JSONObject = ["conversation_id": "conversation", "run_id": "run"]
+        var request = fields
+        request["action"] = "handoff_commit"
+        #expect(NewTaskDelivery(projectID: "project", request: request, result: result) == nil)
+        request["action"] = "start"
+        request["conversation_id"] = "existing"
+        #expect(NewTaskDelivery(projectID: "project", request: request, result: result) == nil)
     }
 
     @MainActor
@@ -342,7 +369,7 @@ struct HostTests {
     @MainActor
     private func expectUncertainWrite(_ model: HostModel) async {
         do {
-            _ = try await model.command("start", ["text": "Synthetic request"])
+            _ = try await model.command("start", ["engine": "fixture-question", "text": "Synthetic request"])
             Issue.record("Expected an uncertain response.")
         } catch HostError.uncertain {
             #expect(model.pending)
@@ -410,6 +437,7 @@ struct Harness {
         attempts = directory / "attempts"
         project = ("0" if "--demo" in sys.argv else "1") * 32
         state = {"cursor": 1, "project": {"id": project, "name": "Fault test"}}
+        start_result = {"id": "1", "conversation_id": "started-conversation", "run_id": "started-run"}
 
         class Host(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -436,14 +464,14 @@ struct Harness {
                 if command["action"] == "operation_status":
                     receipt = {"status": "unknown"}
                     if mode == "commit" and attempts.exists():
-                        receipt = {"status": "committed", "result": {"id": "1"}}
+                        receipt = {"status": "committed", "result": start_result}
                     self.respond({"result": receipt, "state": state})
                     return
                 earlier = attempts.exists()
                 with attempts.open("ab") as output:
                     output.write(raw + b"\n")
                 if earlier:
-                    self.respond({"result": {"id": "1"}, "state": state})
+                    self.respond({"result": start_result, "state": state})
                 elif mode == "redirect":
                     self.send_response(307)
                     self.send_header("Location", "/location")

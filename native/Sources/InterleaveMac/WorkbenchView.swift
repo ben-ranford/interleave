@@ -6,7 +6,6 @@ struct WorkbenchView: View {
     var openInbox: ((String) -> Void)?
 
     @EnvironmentObject private var host: HostModel
-    @EnvironmentObject private var drafts: WorkbenchDrafts
     @Environment(\.colorScheme) private var scheme
 
     @State private var panel: Panel?
@@ -50,14 +49,6 @@ struct WorkbenchView: View {
         requestEvidenceFiles(in: host.snapshot, conversationID: conversationID, imported: conversation.flag("imported"))
     }
 
-    private var handoffDraft: String {
-        let scope = WorkbenchDrafts.Scope(project: host.snapshot.obj("project").text("id"), conversation: conversationID)
-        let saved = conversation.text("draft")
-        return drafts.restore(scope, saved: FollowUpDraft(
-            text: saved, savedText: saved, revision: conversation.number("draft_rev")
-        )).text
-    }
-
     private var route: JSONObject {
         host.snapshot.rows("engines").first { $0.text("id") == conversation.text("engine") } ?? [:]
     }
@@ -69,7 +60,7 @@ struct WorkbenchView: View {
 
     private var liveBoundary: Bool {
         let latest = runs.last?.text("status") ?? ""
-        return !activeDetailRuns.contains(latest) && latest != "interrupted"
+        return handoffRunBlocker(latest) == nil
     }
 
     var body: some View {
@@ -109,12 +100,7 @@ struct WorkbenchView: View {
             case .receipts:
                 receipts
             case .handoff:
-                HandoffView(
-                    conversationID: conversationID,
-                    source: conversation.text("engine"),
-                    initialText: handoffDraft,
-                    files: files.filter { ["text", "markdown", "html", "diff"].contains($0.text("kind")) }
-                )
+                HandoffView(conversationID: conversationID)
             }
         }
         .alert(item: $runConfirmation) { confirmation in
@@ -211,9 +197,8 @@ struct WorkbenchView: View {
                 }
                 if liveBoundary && !conversation.flag("imported") {
                     Button("Switch Engine", systemImage: "arrow.left.arrow.right") { panel = .handoff }
-                        .disabled(!host.detailReady || !host.snapshot.rows("engines").contains {
-                            $0.flag("available") && $0.text("id") != conversation.text("engine")
-                        })
+                        .disabled(!host.detailReady || handoffRoutes(in: host.snapshot,
+                            source: conversation.text("engine"), isDemo: host.isDemoWorkspace).isEmpty)
                 }
             }
         }

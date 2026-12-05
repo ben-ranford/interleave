@@ -10,7 +10,7 @@ If your configuration uses shell environment variables or a custom `PATH`, quit 
 /Applications/Interleave.app/Contents/MacOS/InterleaveMac
 ```
 
-Reopen the project, choose **New Run…**, and select the engine. On Mac, **Review Destination** shows the account and model for your task. In the browser, check them next to the **Engine** picker. To change the account, change the provider login or configuration, restart Interleave, and check the destination again.
+Open the project Board and choose **New Task**. The task form shows the selected engine, account, and model before you start. To change the account, change the provider login or configuration, restart Interleave, and check the destination again.
 
 | Engine profile | Host setup | Available operations |
 | --- | --- | --- |

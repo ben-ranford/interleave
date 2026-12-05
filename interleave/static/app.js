@@ -4,8 +4,8 @@ const $ = (id) => document.getElementById(id);
 const dataKeys = ["engines", "conversations", "runs", "events", "requests", "queue", "artifacts", "receipts"];
 const model = {
   state: Object.fromEntries(dataKeys.map((key) => [key, []])),
-  view: "inbox", inspector: "files", conversation: "", selectedRun: "",
-  inboxFilter: "pending", engineFilter: "", statusFilter: "", online: false,
+  view: "board", inspector: "files", conversation: "", selectedRun: "", detailOpen: false,
+  inboxFilter: "pending", engineFilter: "", statusFilter: "", online: false, lastSnapshot: 0,
   boardScroll: new Map(), boardQueueItem: "", showHerdr: false,
   artifact: null, artifactVersion: 0, pendingCommand: null, pendingProject: "", delivery: "",
   revision: 0, activeCommand: false, refreshing: false, draftTimers: new Map(), drafts: new Map(),
@@ -62,6 +62,13 @@ function empty(text) {
 
 function engine(id) {
   return model.state.engines.find((item) => item.id === id);
+}
+
+function workspaceEngines(conversation) {
+  const routes = model.state.engines;
+  const isDemo = routes.every((route) => route.id.startsWith("fixture-"));
+  return isDemo ? routes : routes.filter((route) =>
+    !route.id.startsWith("fixture-") || route.id === conversation?.engine);
 }
 
 function runFor(id) {
@@ -132,6 +139,14 @@ function setOnline(online, label) {
   $("connection").className = "signal " + (online ? "online" : "offline");
 }
 
+function focusBoardAction(element) {
+  if (!element?.matches(".board-engine-button")) return element;
+  const card = element.closest(".board-card");
+  const row = card.querySelector(".row");
+  row.focus({ preventScroll: true });
+  return element.disabled ? row : element;
+}
+
 function replaceRegion(id, signature, build) {
   const encoded = JSON.stringify(signature);
   if (signatures.get(id) === encoded) return;
@@ -153,7 +168,8 @@ function replaceRegion(id, signature, build) {
   const board = id === "view-content" ? container.querySelector(".board-viewport") : null;
   if (board) restoreBoardScroll(board);
   if (key) {
-    const item = [...container.querySelectorAll("[data-focus]")].find((entry) => entry.dataset.focus === key);
+    const restored = [...container.querySelectorAll("[data-focus]")].find((entry) => entry.dataset.focus === key);
+    const item = focusBoardAction(restored);
     if (item) {
       item.focus({ preventScroll: true });
       if (board?.contains(item) && focused.closest(".board-lane")?.id !== item.closest(".board-lane")?.id) {
@@ -165,14 +181,14 @@ function replaceRegion(id, signature, build) {
   }
 }
 
-async function api(path, body) {
+async function api(path, body, signal) {
   if (!token) throw new Error(hiddenText);
   const headers = { Authorization: "Bearer " + token };
   if (body) headers["Content-Type"] = "application/json";
   const response = await fetch(path, {
     method: body ? "POST" : "GET", headers,
     body: body ? JSON.stringify(body) : undefined,
-    cache: "no-store", redirect: "error",
+    cache: "no-store", redirect: "error", signal,
   });
   if (response.status === 401 || response.status === 403) {
     setOnline(false, "Reconnect required");
@@ -194,18 +210,22 @@ function ingest(state) {
   model.state = { ...state };
   for (const key of dataKeys) model.state[key] = Array.isArray(state[key]) ? state[key] : [];
   loadPending(state.project?.id);
-  if (model.conversation && !conversationFor(model.conversation)) selectConversation("", "", false);
+  if (model.conversation && !conversationFor(model.conversation)) {
+    selectConversation("", "", { focus: false, detailOpen: false });
+  }
   if (model.selectedRun && !runFor(model.selectedRun)) model.selectedRun = "";
+  model.lastSnapshot = performance.now();
   setOnline(true, "Host online");
   render();
 }
 
 async function refresh() {
+  updateBoardLiveStatus();
   if (model.activeCommand || model.refreshing) return;
   model.refreshing = true;
   const revision = model.revision;
   try {
-    const value = await api("/api/state");
+    const value = await api("/api/state", undefined, AbortSignal.timeout(4500));
     if (model.revision === revision) ingest(value.state || value);
   } catch (error) {
     if (model.revision !== revision) return;
@@ -295,7 +315,11 @@ function onRecovered(body, result) {
     const conversationId = body.conversation_id || "";
     if (draftText(conversationId).trim() === body.text) clearDraft(conversationId);
     if (result?.conversation_id && conversationFor(result.conversation_id)) {
-      selectConversation(result.conversation_id, result.run_id, false);
+      if (body.action === "start" && !body.conversation_id) {
+        showNewTaskCard(result.conversation_id, result.run_id);
+      } else {
+        selectConversation(result.conversation_id, result.run_id, { focus: false });
+      }
     }
   }
   render();
@@ -324,7 +348,8 @@ async function retryDelivery() {
   onRecovered(body, result);
 }
 
-function selectConversation(id, runId = "", focus = true) {
+function selectConversation(id, runId = "", { focus = true, detailOpen = true } = {}) {
+  model.detailOpen = detailOpen;
   if (model.conversation !== id) {
     model.conversation = id;
     sessionStorage.setItem("interleave-conversation", id);
@@ -345,6 +370,7 @@ function selectConversation(id, runId = "", focus = true) {
 
 function switchView(view) {
   model.view = view;
+  model.detailOpen = false;
   render();
 }
 
@@ -391,7 +417,7 @@ function renderInbox() {
     const occurred = localTime(request.created_at || request.created);
     const metadata = [conversation?.title, engineLabel(run.engine), occurred].filter(Boolean).join(" · ");
     const item = row(request.text || kind, metadata, requestStatus(request), () => {
-      selectConversation(run.conversation_id, run.id, false);
+      selectConversation(run.conversation_id, run.id, { focus: false });
       document.getElementById("request-" + request.id)?.focus();
     }, "inbox-" + request.id, model.selectedRun === run.id, requestStatus(request) === "pending" ? kind : undefined);
     list.append(item);
@@ -426,10 +452,55 @@ function followUpEngine(item) {
 function openBoardFollowUp(item) {
   const linked = runFor(item.run_id);
   model.inspector = "queue";
-  selectConversation(item.conversation_id, linked?.conversation_id === item.conversation_id ? linked.id : "", false);
+  selectConversation(item.conversation_id, linked?.conversation_id === item.conversation_id ? linked.id : "", { focus: false });
   model.boardQueueItem = item.id;
   render();
   $("follow-up-" + item.id)?.focus();
+}
+
+function engineChangeBlock(conversation) {
+  if (!conversation || conversation.imported) return "Imported conversation";
+  if (!model.online) return "Reconnect to change engines.";
+  if (!model.state.project?.available) return "Reopen the project to change engines.";
+  if (model.pendingCommand) return "Check delivery for the last action first.";
+  const status = latestRun(conversation.id)?.status;
+  if (activeStatuses.includes(status)) return "Available when the active run ends.";
+  if (status === "interrupted") return "Reconcile the interrupted run first.";
+  if (!workspaceEngines(conversation).some((route) => route.available && route.id !== conversation.engine)) {
+    return "Set up another engine first.";
+  }
+  return "";
+}
+
+function boardCard(item, conversation, displayedEngine, isRun, open) {
+  const key = isRun ? "board-" + item.id : "board-queue-" + item.id;
+  const title = isRun ? conversation?.title || "Untitled session" : item.text;
+  const context = isRun ? localTime(item.created_at || item.created) : conversation?.title;
+  const metadata = [engineLabel(displayedEngine), context].filter(Boolean).join(" · ");
+  const selected = isRun ? model.selectedRun === item.id && !model.boardQueueItem : model.boardQueueItem === item.id;
+  const card = node("article", "board-card");
+  const main = row(title, metadata, item.status, open, key, selected);
+  card.append(main);
+  if (conversation?.engine && displayedEngine !== conversation.engine) {
+    main.append(node("span", "row-meta", "Next run · " + engineLabel(conversation.engine)));
+  }
+  if (conversation && !conversation.imported && item.status !== "imported") {
+    const blocked = engineChangeBlock(conversation);
+    const change = button("Change engine", () => {
+      const current = conversationFor(conversation.id);
+      const reason = engineChangeBlock(current);
+      if (reason) return notify(reason);
+      openBoardEngine(current, displayedEngine);
+    }, { className: "button board-engine-button", key: key + "-change-engine", disabled: Boolean(blocked) });
+    change.setAttribute("aria-label", "Change engine for " + title);
+    const actions = node("div", blocked ? "board-card-actions blocked" : "board-card-actions");
+    actions.append(change);
+    if (blocked && model.online && !model.pendingCommand) {
+      actions.append(node("p", "board-engine-reason muted", blocked));
+    }
+    card.append(actions);
+  }
+  return card;
 }
 
 function renderBoardLane(lane, runs, followUps) {
@@ -443,16 +514,11 @@ function renderBoardLane(lane, runs, followUps) {
   cards.dataset.lane = lane.id;
   for (const run of runs) {
     const conversation = conversationFor(run.conversation_id);
-    const metadata = [engineLabel(run.engine), localTime(run.created_at || run.created)].filter(Boolean).join(" · ");
-    cards.append(row(conversation?.title || "Untitled session", metadata, run.status,
-      () => selectConversation(run.conversation_id, run.id), "board-" + run.id,
-      model.selectedRun === run.id && !model.boardQueueItem));
+    cards.append(boardCard(run, conversation, run.engine, true, () => selectConversation(run.conversation_id, run.id)));
   }
   for (const item of followUps) {
     const conversation = conversationFor(item.conversation_id);
-    const metadata = [conversation?.title, engineLabel(followUpEngine(item))].filter(Boolean).join(" · ");
-    cards.append(row(item.text, metadata, item.status, () => openBoardFollowUp(item),
-      "board-queue-" + item.id, model.boardQueueItem === item.id));
+    cards.append(boardCard(item, conversation, followUpEngine(item), false, () => openBoardFollowUp(item)));
   }
   if (!cards.childElementCount) cards.append(node("p", "board-empty muted", lane.id === "queued" ? "No follow-ups" : "No runs"));
   section.append(heading, cards);
@@ -461,24 +527,27 @@ function renderBoardLane(lane, runs, followUps) {
 
 function renderBoard() {
   const fragment = document.createDocumentFragment();
-  const filters = node("div", "filters board-filters");
-  const engineLabelNode = node("label", "", "Engine");
-  const statusLabel = node("label", "", "Status");
-  const engines = [...new Map([
-    ...model.state.engines.map((item) => [item.id, item.name]),
-    ...model.state.runs.map((item) => [item.engine, engineLabel(item.engine)]),
-    ...model.state.queue.map(followUpEngine).filter(Boolean).map((id) => [id, engineLabel(id)]),
-  ]).entries()];
-  engineLabelNode.append(selectOptions([["", "All engines"], ...engines], model.engineFilter, "Board engine", (value) => {
-    model.engineFilter = value;
-    render();
-  }));
-  statusLabel.append(selectOptions([["", "All statuses"], ...boardLanes.map(({ id, title }) => [id, title])], model.statusFilter, "Board status", (value) => {
-    model.statusFilter = value;
-    render();
-  }));
-  filters.append(engineLabelNode, statusLabel);
-  fragment.append(filters);
+  const queued = model.state.queue.filter((item) => boardLanes.some((lane) => lane.followUp === item.status));
+  if (model.state.runs.length || queued.length) {
+    const filters = node("div", "filters board-filters");
+    const engineLabelNode = node("label", "", "Engine");
+    const statusLabel = node("label", "", "Status");
+    const engines = [...new Map([
+      ...model.state.engines.map((item) => [item.id, item.name]),
+      ...model.state.runs.map((item) => [item.engine, engineLabel(item.engine)]),
+      ...queued.map(followUpEngine).filter(Boolean).map((id) => [id, engineLabel(id)]),
+    ]).entries()];
+    engineLabelNode.append(selectOptions([["", "All engines"], ...engines], model.engineFilter, "Board engine", (value) => {
+      model.engineFilter = value;
+      render();
+    }));
+    statusLabel.append(selectOptions([["", "All statuses"], ...boardLanes.map(({ id, title }) => [id, title])], model.statusFilter, "Board status", (value) => {
+      model.statusFilter = value;
+      render();
+    }));
+    filters.append(engineLabelNode, statusLabel);
+    fragment.append(filters);
+  }
 
   const viewport = node("div", "board-viewport");
   viewport.tabIndex = 0;
@@ -490,7 +559,7 @@ function renderBoard() {
   viewport.dataset.filter = JSON.stringify([model.engineFilter, statusFilter]);
   const matchingLanes = statusFilter ? boardLanes.filter(({ id }) => id === statusFilter) : boardLanes;
   const runs = model.state.runs.filter((run) => !model.engineFilter || run.engine === model.engineFilter).slice().reverse();
-  const queue = model.state.queue.filter((item) => !model.engineFilter || followUpEngine(item) === model.engineFilter);
+  const queue = queued.filter((item) => !model.engineFilter || followUpEngine(item) === model.engineFilter);
   let hasCards = false;
   if (statusFilter) columns.classList.add("single-lane");
   for (const lane of matchingLanes) {
@@ -661,12 +730,13 @@ function updateComposer() {
   $("prompt-label").textContent = handoff ? "Goal for the new engine" : conversation ? "Follow-up" : "Task";
   $("queue-submit").hidden = !conversation || imported || handoff;
   $("queue-submit").disabled = blocked || !$("prompt").value.trim();
-  $("run-submit").textContent = handoff ? "Preview handoff" : "Start run";
+  $("run-submit").textContent = handoff ? "Preview handoff" : conversation ? "Start run" : "Start task";
   $("run-submit").disabled = blocked || busy || run?.status === "interrupted" || !selected?.available || !$("prompt").value.trim();
 }
 
 function renderComposer() {
-  const engines = model.state.engines;
+  const engines = workspaceEngines(conversationFor(model.conversation));
+  const previous = $("engine").value;
   replaceRegion("engine", engines, () => {
     const options = document.createDocumentFragment();
     const placeholder = node("option", "", "Select engine");
@@ -681,9 +751,10 @@ function renderComposer() {
   });
   const select = $("engine");
   if (!select.value) {
-    const preferred = conversationFor(model.conversation)?.engine ||
-      sessionStorage.getItem("interleave-engine") || engines.find((item) => item.available)?.id;
-    if (preferred && engine(preferred)) select.value = preferred;
+    const preferred = [conversationFor(model.conversation)?.engine, previous, sessionStorage.getItem("interleave-engine")]
+      .find((id) => engines.some((item) => item.id === id && item.available)) ||
+      engines.find((item) => item.available)?.id || engines[0]?.id;
+    if (preferred) select.value = preferred;
   }
   $("composer").hidden = Boolean(conversationFor(model.conversation)?.imported);
   updateComposer();
@@ -693,13 +764,23 @@ function returnToBoard() {
   const key = model.boardQueueItem ? "board-queue-" + model.boardQueueItem : "board-" + model.selectedRun;
   const viewport = $("view-content").querySelector(".board-viewport");
   const selected = [...viewport.querySelectorAll("[data-focus]")].find((item) => item.dataset.focus === key);
-  (selected || viewport).focus();
+  model.detailOpen = false;
+  render();
+  (selected || (model.conversation ? viewport : $("new-session"))).focus();
+}
+
+function showNewTaskCard(id, runId) {
+  model.view = "board";
+  if (model.engineFilter !== runFor(runId)?.engine) model.engineFilter = "";
+  model.statusFilter = "";
+  selectConversation(id, runId, { focus: false, detailOpen: false });
+  returnToBoard();
 }
 
 function renderHeader(conversation, run) {
   const fragment = document.createDocumentFragment();
   const title = node("div");
-  const heading = node("h2", "", conversation?.title || "New run");
+  const heading = node("h2", "", conversation?.title || "New task");
   heading.id = "bench-title";
   heading.tabIndex = -1;
   title.append(heading);
@@ -709,12 +790,12 @@ function renderHeader(conversation, run) {
     ].filter(Boolean).join(" · ")));
   }
   fragment.append(title);
+  const controls = node("div", "actions");
+  if (run) controls.append(statusBadge(run.status));
+  if (model.view === "board") {
+    controls.append(button("Back to board", returnToBoard, { key: "return-board" }));
+  }
   if (run) {
-    const controls = node("div", "actions");
-    controls.append(statusBadge(run.status));
-    if (model.view === "board" && (model.selectedRun || model.boardQueueItem)) {
-      controls.append(button("Back to board", returnToBoard, { key: "return-board" }));
-    }
     if (activeStatuses.includes(run.status)) {
       controls.append(button("Stop run", () => openStop(run), { key: "stop-run", disabled: !model.online }));
     }
@@ -724,8 +805,8 @@ function renderHeader(conversation, run) {
     if (!activeStatuses.includes(run.status) && run.status !== "interrupted") {
       controls.append(button("Delete conversation", () => openDelete(conversation), { key: "delete-session", disabled: !model.online }));
     }
-    fragment.append(controls);
   }
+  if (controls.childElementCount) fragment.append(controls);
   return fragment;
 }
 
@@ -930,6 +1011,15 @@ function renderReceipts(receipts) {
   return list;
 }
 
+function updateBoardLiveStatus() {
+  const liveStatus = $("board-live-status");
+  liveStatus.hidden = model.view !== "board" || (!model.online && !model.state.project);
+  let status = "Live updates";
+  if (!model.online) status = "Updates paused · last known status";
+  else if (performance.now() - model.lastSnapshot > 5500) status = "Updates delayed · last known status";
+  if (liveStatus.textContent !== status) liveStatus.textContent = status;
+}
+
 function render() {
   const state = model.state;
   const conversation = conversationFor(model.conversation);
@@ -944,19 +1034,24 @@ function render() {
   const pending = state.requests.filter((request) => requestStatus(request) === "pending").length;
   $("project-name").textContent = state.project?.name || (model.online ? "No project" : "Local project");
   $("host-name").textContent = state.project?.host || "";
-  $("new-session").disabled = !model.online;
+  $("new-session").disabled = !model.online || state.project?.available === false;
   $("inbox-count").textContent = pending || "";
   $("queue-count").textContent = queue.filter((item) => item.status === "queued").length || "";
   $("timeline-meta").textContent = runs.length ? runs.length + (runs.length === 1 ? " run" : " runs") : "";
   $("overview-title").textContent = { inbox: "Inbox", board: "Board", data: "Data" }[model.view];
-  $("main-content").classList.toggle("board-view", model.view === "board");
+  $("main-content").classList.toggle("board-view", model.view === "board" || !model.detailOpen);
+  $("task-details").hidden = !model.detailOpen;
+  $("task-timeline").hidden = !conversation;
+  $("task-inspector").hidden = !conversation;
+  updateBoardLiveStatus();
   for (const view of ["inbox", "board", "data"]) $("view-" + view).setAttribute("aria-pressed", model.view === view);
   for (const view of ["files", "queue", "receipts"]) $("show-" + view).setAttribute("aria-pressed", model.inspector === view);
   const requestStates = (items) => items.map((request) => [request, requestStatus(request)]);
   replaceRegion("view-content", [
     model.view, model.inboxFilter, model.engineFilter, model.statusFilter, model.online,
-    state.engines, state.conversations.map(({ id, title, engine }) => [id, title, engine]),
-    state.runs, state.queue, model.selectedRun, model.boardQueueItem, requestStates(state.requests), state.observed_terminal, state.herdr_sessions, state.project?.available,
+    state.engines, state.conversations.map(({ id, title, engine, imported }) => [id, title, engine, imported]),
+    state.runs, state.queue, model.selectedRun, model.boardQueueItem, requestStates(state.requests), state.observed_terminal,
+    state.herdr_sessions, state.project?.available, model.pendingCommand?.op_id,
   ], { inbox: renderInbox, board: renderBoard, data: renderData }[model.view]);
   replaceRegion("bench-header", [conversation?.id, conversation?.title, selected, model.online, model.view, model.selectedRun, model.boardQueueItem], () => renderHeader(conversation, selected));
   replaceRegion("timeline-content", [runs, events, requestStates(requests), receipts, state.artifacts, model.online, model.selectedRun],
@@ -977,8 +1072,13 @@ $("dialog").addEventListener("close", () => {
   if (document.activeElement === document.body || $("dialog").contains(document.activeElement)) {
     const key = returnFocus?.dataset.focus;
     const replacement = key && [...document.querySelectorAll("[data-focus]")].find((item) => item.dataset.focus === key);
-    const target = returnFocus?.isConnected ? returnFocus : replacement;
-    if (target && !target.disabled) target.focus({ preventScroll: true });
+    const target = focusBoardAction(returnFocus?.isConnected ? returnFocus : replacement);
+    if (target && !target.disabled) {
+      target.focus({ preventScroll: true });
+    } else if (returnFocus?.closest(".board-card")) {
+      const fallback = target?.closest(".board-card")?.querySelector(".row") || document.querySelector(".board-viewport");
+      fallback?.focus({ preventScroll: true });
+    }
   }
 });
 
@@ -1237,7 +1337,46 @@ function checklist(title, items) {
   return group;
 }
 
-function openHandoff(conversationId, destination, goal) {
+function openBoardEngine(conversation, displayedEngine) {
+  const content = node("div", "stack");
+  const routes = workspaceEngines(conversation).filter((route) => route.available && route.id !== conversation.engine);
+  const route = selectOptions([["", "Choose engine"], ...routes.map((item) => [item.id, item.name])],
+    "", "New engine", updateReview);
+  route.dataset.dialogFocus = "";
+  const goal = node("textarea");
+  goal.rows = 4;
+  const draft = draftText(conversation.id);
+  const firstRun = model.state.runs.find((run) => run.conversation_id === conversation.id);
+  const firstPrompt = model.state.events.find((event) => event.run_id === firstRun?.id && event.kind === "user");
+  goal.value = draft.trim() ? draft : firstPrompt?.text || "";
+  goal.addEventListener("input", updateReview);
+  const review = confirmButton("Continue to review", () => {
+    const current = conversationFor(conversation.id);
+    const blocked = engineChangeBlock(current);
+    if (blocked) throw new Error(blocked);
+    if (current.engine !== conversation.engine) {
+      throw new Error("The task’s engine changed. Reopen engine selection.");
+    }
+    openHandoff(conversation.id, route.value, goal.value.trim(), true);
+  });
+  review.disabled = true;
+  function updateReview() {
+    review.disabled = !route.value || !goal.value.trim();
+  }
+  content.append(
+    node("p", "muted", conversation.title),
+    node("p", "", "Run engine · " + engineLabel(displayedEngine)),
+  );
+  if (displayedEngine !== conversation.engine) {
+    content.append(node("p", "", "Next run · " + engineLabel(conversation.engine)));
+  }
+  content.append(node("p", "muted", "Switching engines starts a new run in this task."),
+    field("New engine", "board-handoff-engine", route),
+    field("Goal for the new engine", "board-handoff-goal", goal), dialogActions(review));
+  openDialog("Change engine", content);
+}
+
+function openHandoff(conversationId, destination, goal, fromBoard = false) {
   const conversation = conversationFor(conversationId);
   const files = model.state.artifacts.filter((item) => !item.conversation_id && !item.imported && ["text", "markdown", "html", "diff"].includes(item.kind));
   const pathsField = checklist("Include file excerpts", files.map((file) => [file.path, file.path]));
@@ -1254,13 +1393,13 @@ function openHandoff(conversationId, destination, goal) {
         ...reviewedRoute(route),
       };
       const result = requireResult(await command("handoff_preview", fields, { showError: false }));
-      showHandoffPreview(fields, result);
+      if (content.isConnected && $("dialog").open) showHandoffPreview(fields, result, fromBoard);
     })),
   );
   openDialog("Prepare engine handoff", content);
 }
 
-function showHandoffPreview(fields, result) {
+function showHandoffPreview(fields, result, fromBoard) {
   const content = node("div", "stack");
   const destination = [engineLabel(result.engine), result.account, result.model].filter(Boolean).join(" · ");
   content.append(node("p", "muted", "Destination · " + destination), node("pre", "scrollbox", result.text));
@@ -1274,6 +1413,10 @@ function showHandoffPreview(fields, result) {
   content.append(dialogActions(confirmButton("Start on " + engineLabel(fields.engine), async () => {
     requireResult(await command("handoff_commit", { ...fields, digest: result.digest }, { showError: false }));
     clearDraft(fields.conversation_id);
+    if (fromBoard && model.conversation === fields.conversation_id) {
+      $("engine").value = fields.engine;
+      updateComposer();
+    }
     completeDialog("Handoff started.");
   })));
   openDialog("Review handoff", content);
@@ -1636,9 +1779,12 @@ $("composer").addEventListener("submit", async (event) => {
     clearDraft(conversationId);
     const runId = result?.run_id || result?.id;
     const nextId = result?.conversation_id || runFor(runId)?.conversation_id || model.state.conversations.at(-1)?.id;
-    if (nextId) selectConversation(nextId, runFor(runId)?.id, false);
-    const first = $("bench-title");
-    if (first) first.focus();
+    if (nextId && !conversationId) {
+      showNewTaskCard(nextId, runFor(runId)?.id);
+    } else if (nextId) {
+      selectConversation(nextId, runFor(runId)?.id, { focus: false });
+      $("bench-title")?.focus();
+    }
   } catch (error) {
     notify(error.message);
   }
@@ -1661,7 +1807,15 @@ $("queue-submit").addEventListener("click", async () => {
   }
 });
 $("new-session").addEventListener("click", () => {
-  selectConversation("", "", false);
+  model.view = "board";
+  selectConversation("", "", { focus: false });
+  const routes = workspaceEngines().filter((route) => route.available);
+  const latest = model.state.runs.findLast((run) => run.status !== "imported" && routes.some((route) => route.id === run.engine));
+  const route = latest?.engine || routes[0]?.id;
+  if (route) {
+    $("engine").value = route;
+    updateComposer();
+  }
   $("prompt").focus();
 });
 for (const view of ["inbox", "board", "data"]) $("view-" + view).addEventListener("click", () => switchView(view));

@@ -140,7 +140,7 @@ struct InboxView: View {
             }
         } actions: {
             if filter == .waiting {
-                Button("New Run…", action: newRun)
+                Button("New Task…", action: newRun)
                     .disabled(host.phase != "online" || host.pending || host.busy
                               || !host.snapshot.obj("project").flag("available"))
             }
